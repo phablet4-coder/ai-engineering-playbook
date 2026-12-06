@@ -23,7 +23,7 @@ $new = @((Invoke-Git log --oneline main..upstream/main).Out | Where-Object { $_ 
 if ($new.Count -eq 0) { Write-Output 'Nothing new in the base playbook.'; exit 0 }
 
 # Base files edited here: each one can conflict now or later.
-$edited = @((Invoke-Git diff --name-only upstream/main...main).Out | Where-Object { $_ -and $_ -notmatch '^org/' -and $_ -ne 'README.md' })
+$edited = @((Invoke-Git diff --name-only upstream/main...main).Out | Where-Object { $_ -and $_ -notmatch '^org/' -and $_ -ne '.github/README.md' })
 
 if (-not $Branch) { $Branch = 'base-update-' + (Get-Date -Format 'yyyyMMdd') }
 if ((Invoke-Git rev-parse --verify --quiet "refs/heads/$Branch").Code -eq 0) { Stop-Update "branch $Branch already exists" }

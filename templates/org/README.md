@@ -14,7 +14,8 @@ the base playbook            core rules, stacks, the security scan and probe, th
 
 - The organization playbook is created from the base with `scripts/new-org-playbook.ps1`. Its git history starts from
   the base's, and the base is its `upstream` remote.
-- **It only adds files under `org/`** (and may rewrite its own top-level `README.md`). It never edits a base file. A
+- **It only adds files under `org/`**, plus `.github/README.md`: GitHub shows that file on the repository's home page in
+  place of the base `README.md`, so put the organization's own setup guide there. It never edits a base file. A
   change the organization needs in a base file is made in the base first, then pulled down. That way a pull from the
   base never conflicts.
 - To pull the base's changes: `pwsh <playbook folder>/scripts/update-from-base.ps1`. It merges `upstream/main` into a
