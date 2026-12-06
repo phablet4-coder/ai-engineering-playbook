@@ -2,7 +2,7 @@
   "about": "One organization's playbook. Read by scripts/check-standard.ps1, scripts/sync-playbook.ps1 and the MCP server. See org/README.md.",
   "id": "myorg",
   "name": "My Org",
-  "profileMatch": "\bmy\s*org\b",
+  "profileMatch": "\bmys*org\b",
   "standardFile": "org.md",
   "shapes": ["web"],
   "defaultShape": "web",
