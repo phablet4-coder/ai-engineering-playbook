@@ -30,7 +30,8 @@ $PlaceholderStatus = if ($Template) { 'WARN' } else { 'FAIL' }
 $OrgDir = Join-Path $Playbook 'org'
 $OrgDef = $null
 $orgJson = Join-Path $OrgDir 'org.json'
-if (Test-Path -LiteralPath $orgJson) { $OrgDef = [IO.File]::ReadAllText($orgJson) | ConvertFrom-Json }
+# PLAYBOOK_IGNORE_ORG=1 (the test suites) checks as the base playbook would, with the example organizations.
+if ($env:PLAYBOOK_IGNORE_ORG -ne '1' -and (Test-Path -LiteralPath $orgJson)) { $OrgDef = [IO.File]::ReadAllText($orgJson) | ConvertFrom-Json }
 
 function Add-Check {
     param([string]$Id, [string]$Status, [string]$Message, [string]$File = '')
@@ -216,8 +217,8 @@ $script:PlaybookVersion = 'unknown'
 $pv = @(Invoke-GitLines $Playbook @('describe', '--tags', '--always'))
 if ($script:GitExit -eq 0 -and $pv.Count -gt 0) { $script:PlaybookVersion = $pv[0] }
 
-$script:VersionsPath = Join-Path $OrgDir 'standards/versions.json'
-if (-not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $Playbook 'standards/versions.json' }
+$script:VersionsPath = if ($OrgDef) { Join-Path $OrgDir 'standards/versions.json' } else { '' }
+if (-not $script:VersionsPath -or -not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $Playbook 'standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $TargetFull '.ai/standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) {
     $script:VersionsReviewed = 'missing'
@@ -350,8 +351,8 @@ if (-not (Test-Path -LiteralPath $ProfilePath)) {
 
 if ($P) {
     # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list, or an empty required answer.
-    $TplPath = Join-Path $OrgDir 'templates/project-profile.md'
-    if (-not (Test-Path -LiteralPath $TplPath)) { $TplPath = Join-Path $Playbook 'templates/project-profile.md' }
+    $TplPath = if ($OrgDef) { Join-Path $OrgDir 'templates/project-profile.md' } else { '' }
+    if (-not $TplPath -or -not (Test-Path -LiteralPath $TplPath)) { $TplPath = Join-Path $Playbook 'templates/project-profile.md' }
     $Tpl = if (Test-Path -LiteralPath $TplPath) { Read-ProfileTable $TplPath } else { $null }
     $Required = @('project name', 'what it does (one sentence)', 'owning organization', 'app shape', 'who uses it', 'protected or public', 'profile written')
     $placeholderRows = 0
@@ -373,7 +374,7 @@ if ($P) {
     # Organization
     $orgAns = Get-Answer $P 'owning organization'
     if ($OrgDef) {
-        $orgRe = if ($OrgDef.profileMatch) { $OrgDef.profileMatch } else { '' + [regex]::Escape($OrgDef.name) + '' }
+        $orgRe = if ($OrgDef.profileMatch) { $OrgDef.profileMatch } else { '\b' + [regex]::Escape($OrgDef.name) + '\b' }
         if ($orgAns -match "(?i)$orgRe") { $Org = $OrgDef.id; Add-Check 'profile.org' 'PASS' "Owning organization: $($OrgDef.name)" $ProfileRel }
         else { Add-Check 'profile.org' 'FAIL' "This is the $($OrgDef.name) playbook: the owning organization must be $($OrgDef.name) (found '$orgAns')" $ProfileRel }
     } else {

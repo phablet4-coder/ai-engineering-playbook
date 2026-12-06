@@ -30,7 +30,11 @@ the base playbook            core rules, stacks, the security scan and probe, th
 | `retrofit.json` | How to fix each of those check ids | `retrofit-plan.ps1` |
 | `check-host-org.sh` | The organization's server OS and its own server checks | `check-host.sh` |
 | `checklists/`, `templates/`, `stacks/`, `skills/` and other folders | Files that add to, or replace, the base files of the same name in a project's `.ai/` (for example `org/checklists/release.md`, `org/templates/project-profile.md`) | `sync-playbook.ps1` |
-| `home/CLAUDE.md` | Lines for this organization that `install.ps1` adds to the global `~/.claude/CLAUDE.md` | `install.ps1` |
+| `home/CLAUDE.md` | Lines for this organization that `install.ps1` adds to the global `~/.claude/CLAUDE.md`, as a marked block that other organizations' installs leave alone | `install.ps1` |
+| `tests/run-tests.ps1` | Tests for the organization's own checks. Exit 0 when they pass | `scripts/tests/run-tests.ps1` runs it last |
+
+The base's own tests (`scripts/tests/run-tests.ps1`, `mcp` `npm test`) still pass in an organization playbook: they set
+`PLAYBOOK_IGNORE_ORG=1`, which makes every script act as the base does, with the example organizations.
 
 With an `org/org.json`:
 - a project profile must name this organization; any other owner fails `profile.org`;

@@ -220,7 +220,10 @@ sudo bash check-host.sh --versions versions.json --host app.example.org --host a
    reason; run both template repositories with `-Template` and show nothing new FAILs; parse-check the script
    (`[System.Management.Automation.Language.Parser]::ParseFile`). For `check-host.sh`: `bash -n`, then a run in a
    Docker `ubuntu:24.04` container.
-6. Add the check to the tables above and, if it replaces a by-hand item, to `checklists/release.md`. Give it a row
+6. In an organization playbook, put the organization's own checks in `org/checks.ps1` instead (ids start with the
+   organization id), their fixes in `org/retrofit.json`, and server checks in `org/check-host-org.sh`. Never edit
+   this script there: change it in the base playbook (`templates/org/README.md`).
+7. Add the check to the tables above and, if it replaces a by-hand item, to `checklists/release.md`. Give it a row
    (priority, rule, suggested action) in the map at the top of `retrofit-plan.ps1`, and run `scripts/tests/run-tests.ps1`.
 
 ## Limits

@@ -11,6 +11,10 @@
 param([switch]$Templates)
 
 $ErrorActionPreference = 'Stop'
+# These tests use the example organizations. In an organization playbook (org/org.json) the scripts still run as the
+# base playbook would; the organization playbook section below, and org/tests/run-tests.ps1, turn that off.
+$IgnoreOrgBefore = $env:PLAYBOOK_IGNORE_ORG
+$env:PLAYBOOK_IGNORE_ORG = '1'
 $Here = $PSScriptRoot
 $Scripts = Split-Path -Parent $Here
 $Check = Join-Path $Scripts 'check-standard.ps1'
@@ -492,6 +496,114 @@ try {
     }
     }
 
+    Write-Output 'organization playbook (org/)'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Output '  skip  needs PowerShell 7' } else {
+    # A throwaway base repository made from this working tree, so uncommitted changes are tested too, then an
+    # organization playbook made from it by new-org-playbook.ps1.
+    $tb = Join-Path ([IO.Path]::GetTempPath()) ('org-test-' + [guid]::NewGuid().ToString('N'))
+    [void]$script:Temps.Add($tb)
+    $baseRepo = Join-Path $tb 'base'
+    $pbRoot = Split-Path -Parent $Scripts
+    foreach ($rel in (& git -C $pbRoot ls-files --cached --others --exclude-standard)) {
+        $src = Join-Path $pbRoot $rel
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or $rel -match '^org/') { continue }
+        $dst = Join-Path $baseRepo $rel
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+        [IO.File]::Copy($src, $dst, $true)
+    }
+    $gitId = @('-c', 'user.name=t', '-c', 'user.email=t@example.invalid')
+    git -C $baseRepo init -q -b main; git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m base
+    $orgPb = Join-Path $tb 'ai-playbook-acme'
+    $env:PLAYBOOK_IGNORE_ORG = '0'
+    try {
+        $out = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/new-org-playbook.ps1') -Id acme -Name 'Acme Schools' -Path $orgPb | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $orgPb 'org/org.json'))) "new-org-playbook.ps1 makes the playbook (exit $LASTEXITCODE)"
+        $oj = Get-Content (Join-Path $orgPb 'org/org.json') -Raw | ConvertFrom-Json
+        Assert-True ($oj.id -eq 'acme' -and $oj.name -eq 'Acme Schools' -and 'Acme Schools' -match $oj.profileMatch) 'org.json has the id, the name and a pattern that matches the name'
+        Assert-True ((& git -C $orgPb remote get-url upstream) -eq $baseRepo) 'the base is the upstream remote'
+        Assert-True ((Get-Content (Join-Path $orgPb 'org/checks.ps1') -Raw) -match "'acme\.roles'") 'check ids carry the organization id'
+        $null = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/new-org-playbook.ps1') -Id 'Bad Id' -Name x -Path (Join-Path $tb 'bad')
+        Assert-True ($LASTEXITCODE -eq 1) 'an id that is not lower-case letters and digits is refused'
+
+        # Sync: the organization's standards replace the examples, and the project records its playbook.
+        $proj = Join-Path $tb 'proj'
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj '.ai/standards'))
+        [IO.File]::WriteAllText((Join-Path $proj '.ai/standards/org-a.md'), 'left from an earlier sync')
+        $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/sync-playbook.ps1') -Target $proj
+        $std = @(Get-ChildItem (Join-Path $proj '.ai/standards') | ForEach-Object Name | Sort-Object)
+        Assert-True (($std -join ',') -eq 'org.md,README.md,versions.json') "a project gets only the organization's standards ($($std -join ', '))"
+        Assert-True ((Get-Content (Join-Path $proj '.ai/PLAYBOOK_NAME')) -eq 'ai-playbook-acme') 'the project records which playbook it follows'
+        Assert-True (-not (Test-Path (Join-Path $proj '.ai/templates/org'))) 'the starter kit is not copied into projects'
+
+        # check-standard: the profile must name this organization; its own checks run; the examples' do not.
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj '.ai/decisions'))
+        $pf = Join-Path $proj '.ai/decisions/project-profile.md'
+        $rows = @{ 'Project name' = 'Trial'; 'What it does \(one sentence\)' = 'Tests'; 'Owning organization' = 'Acme Schools'; 'App shape' = 'Web'; 'Who uses it' = 'Staff'; 'Protected or public' = 'Protected'; 'Roles' = 'REPLACE' }
+        $lines = Get-Content (Join-Path $orgPb 'templates/project-profile.md')
+        foreach ($k in $rows.Keys) { $lines = $lines -replace "^\| $k \|[^|]*\|", "| $($k.Replace('\','')) | $($rows[$k]) |" }
+        $lines | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $st = { param($id) @($j.checks | Where-Object { $_.id -eq $id } | ForEach-Object status) }
+        Assert-True ((& $st 'profile.org') -contains 'PASS') 'a profile naming the organization passes profile.org'
+        Assert-True ((& $st 'acme.roles') -contains 'WARN') 'org/checks.ps1 runs (acme.roles)'
+        Assert-True (@($j.checks | Where-Object { $_.id -match '^org[ab]\.' }).Count -eq 0) "the example organizations' checks do not run"
+        $plan = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/retrofit-plan.ps1') -Target $proj -Stdout | Out-String
+        Assert-True ($plan -match 'acme\.roles[^\n]*standards/org\.md') 'retrofit-plan uses org/retrofit.json for the organization''s check ids'
+        (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Org A |' | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'profile.org') -contains 'FAIL') 'a profile naming another organization fails profile.org'
+
+        # update-from-base: a base change arrives on a branch; a base file edited here conflicts and changes nothing.
+        [IO.File]::WriteAllText((Join-Path $baseRepo 'NEW-IN-BASE.md'), 'new')
+        git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m 'base change'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/update-from-base.ps1') -Branch upd1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and (git -C $orgPb rev-parse --abbrev-ref HEAD) -eq 'upd1' -and (Test-Path (Join-Path $orgPb 'NEW-IN-BASE.md'))) "a base change is merged on a new branch (exit $LASTEXITCODE)"
+        git -C $orgPb switch -q main
+        [IO.File]::WriteAllText((Join-Path $orgPb 'AGENTS.md'), 'edited in the organization playbook')
+        git -C $orgPb add -A; git -C $orgPb @gitId commit -q -m 'edit a base file'
+        [IO.File]::WriteAllText((Join-Path $baseRepo 'AGENTS.md'), 'edited in the base')
+        git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m 'base edits the same file'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/update-from-base.ps1') -Branch upd2 | Out-String
+        Assert-True ($LASTEXITCODE -eq 1 -and $out -match 'conflicts in: AGENTS\.md' -and (git -C $orgPb rev-parse --abbrev-ref HEAD) -eq 'main' -and -not (git -C $orgPb status --porcelain)) 'a conflict is reported and changes nothing'
+        # install.ps1: each organization playbook adds its own block to the global CLAUDE.md, and keeps the others.
+        $cd = Join-Path $tb 'claude-home'
+        [void][IO.Directory]::CreateDirectory((Join-Path $orgPb 'org/home'))
+        [IO.File]::WriteAllText((Join-Path $orgPb 'org/home/CLAUDE.md'), '- Acme apps: follow the Acme standard.')
+        [void][IO.Directory]::CreateDirectory($cd)
+        [IO.File]::WriteAllText((Join-Path $cd 'CLAUDE.md'), "old`n`n<!-- org:zeta start -->`n- Zeta apps.`n<!-- org:zeta end -->`n")
+        $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
+        $g = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
+        Assert-True ($g -match '<!-- org:acme start -->\s*- Acme apps' -and $g -match '<!-- org:zeta start -->' -and $g -notmatch '^old') "install.ps1 adds the organization's block and keeps another organization's"
+        $null = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
+        $g2 = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
+        Assert-True ($g2 -match '<!-- org:acme start -->' -and $g2 -match '<!-- org:zeta start -->') 'installing the base keeps every organization block'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1 | Out-String
+        Assert-True ($out -match 'same\s+CLAUDE\.md') 'installing again changes nothing'
+    } finally {
+        $env:PLAYBOOK_IGNORE_ORG = '1'
+    }
+    }
+
+    Write-Output 'text files'
+    # A control character in a script is almost always an editing accident (a lost backslash) and changes what runs.
+    $bad = @()
+    foreach ($rel in (& git -C (Split-Path -Parent $Scripts) ls-files --cached --others --exclude-standard)) {
+        if ($rel -notmatch '\.(ps1|sh|js|mjs|md|json|ya?ml)$' -or $rel -match '(^|/)node_modules/') { continue }
+        $f = Join-Path (Split-Path -Parent $Scripts) $rel
+        if ((Test-Path -LiteralPath $f -PathType Leaf) -and [IO.File]::ReadAllText($f) -match '[\x00-\x08\x0B\x0E-\x1F]') { $bad += $rel }
+    }
+    Assert-True ($bad.Count -eq 0) "no control characters in scripts or docs$(if ($bad.Count) { ': ' + ($bad -join ', ') })"
+
+    # An organization playbook's own tests.
+    $orgTests = Join-Path (Split-Path -Parent $Scripts) 'org/tests/run-tests.ps1'
+    if (Test-Path -LiteralPath $orgTests) {
+        Write-Output 'org/tests/run-tests.ps1'
+        $env:PLAYBOOK_IGNORE_ORG = '0'
+        & pwsh -NoProfile -File $orgTests
+        Assert-True ($LASTEXITCODE -eq 0) "the organization's own tests pass (exit $LASTEXITCODE)"
+        $env:PLAYBOOK_IGNORE_ORG = '1'
+    }
+
     if ($Templates) {
         $github = Join-Path $HOME 'github'
         foreach ($t in (Join-Path $github 'orga-desktop-template'), (Join-Path $github 'orga-web-desktop-template')) {
@@ -502,6 +614,7 @@ try {
         }
     }
 } finally {
+    $env:PLAYBOOK_IGNORE_ORG = $IgnoreOrgBefore
     foreach ($t in $script:Temps) { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

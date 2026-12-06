@@ -49,7 +49,8 @@ export function orgContext(root) {
     stdDir: path.join(root, 'standards'),
     templateFile: path.join(root, 'templates', 'project-profile.md'),
   };
-  if (fs.existsSync(file)) {
+  // PLAYBOOK_IGNORE_ORG=1 (the test suites) reads the playbook as the base, with the example organizations.
+  if (process.env.PLAYBOOK_IGNORE_ORG !== '1' && fs.existsSync(file)) {
     let j;
     try {
       j = JSON.parse(readText(file));
@@ -529,7 +530,8 @@ export function getDecisionPath(root, input) {
   const s2 = decisionSection(sections, 2);
   if (!s2) throw changed(2);
   const shapeRow = parseTable(s2.ownBody).find((r) => SHAPE_ROW_PATTERNS[shape]?.test(cleanCell(Object.values(r)[0])));
-  if (!shapeRow) throw changed(2);
+  // An organization playbook lists only its own shapes; any other shape is an exception, not a broken table.
+  if (!shapeRow && !ctx.single) throw changed(2);
   const exception = needsShapeException(org, shape, ctx);
 
   // 3. Sign-in
@@ -615,7 +617,7 @@ export function getDecisionPath(root, input) {
       answer: SHAPE_NAMES[shape],
       given: Boolean(input.shape),
       default: defaultShape ? SHAPE_NAMES[defaultShape] : null,
-      fromStandard: rowObject(shapeRow),
+      fromStandard: shapeRow ? rowObject(shapeRow) : null,
       needsException: exception,
       exceptionRule: exceptionRule ? cleanCell(exceptionRule) : null,
     },

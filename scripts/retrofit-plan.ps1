@@ -105,7 +105,7 @@ $FallbackAction = 'Read the message and the rule; fix it, or write an exception'
 # An organization playbook adds (or replaces) entries in org/retrofit.json:
 #   { "checks": { "<id>": [priority, "rule", "action"] }, "areas": { "<area>": [priority, "rule"] } }
 $orgRetrofit = Join-Path (Split-Path -Parent $PSScriptRoot) 'org/retrofit.json'
-if (Test-Path -LiteralPath $orgRetrofit) {
+if ($env:PLAYBOOK_IGNORE_ORG -ne '1' -and (Test-Path -LiteralPath $orgRetrofit)) {
     $extra = [IO.File]::ReadAllText($orgRetrofit) | ConvertFrom-Json
     if ($extra.checks) { foreach ($pr in $extra.checks.PSObject.Properties) { $Map[$pr.Name] = @($pr.Value) } }
     if ($extra.areas) { foreach ($pr in $extra.areas.PSObject.Properties) { $AreaMap[$pr.Name] = @($pr.Value) } }

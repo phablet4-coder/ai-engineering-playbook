@@ -1,20 +1,25 @@
 # Usage: pwsh ~/github/ai-playbook/scripts/install.ps1 [-RegisterMcp] [-SecurityAudit] [-Force]
 #
 # Sets up this machine to use the playbook, the same way on Windows, macOS and Linux (checklists/machine-setup.md):
-# 1. Checks that the playbook clone is at ~/github/ai-playbook, the one location every doc and command assumes.
+# 1. Checks that the playbook clone is at ~/github/ai-playbook, the one location every doc and command assumes. An
+#    organization playbook (org/org.json) belongs at ~/github/ai-playbook-<id> instead, so several sit side by side.
 # 2. Copies the files in home/ into ~/.claude/ (the global CLAUDE.md and the /new-project command). A file there that
-#    differs is backed up first, as <name>.bak-<date-time>, so nothing is lost.
+#    differs is backed up first, as <name>.bak-<date-time>, so nothing is lost. An organization playbook's
+#    org/home/CLAUDE.md is added to the global CLAUDE.md as its own marked block; other organizations' blocks stay.
 # 3. Lists the pipeline tools it finds on PATH and the ones that are missing. It installs nothing.
 # -RegisterMcp also installs the playbook MCP server's packages (npm ci in mcp/) and registers it with Claude Code for
-# every project (claude mcp add --scope user), unless it is already registered.
+# every project (claude mcp add --scope user), unless it is already registered. Its name is the clone's folder name
+# (ai-playbook, or ai-playbook-<id> for an organization playbook).
 # -SecurityAudit also installs Cloudflare's security-audit skill into ~/.claude/skills/security-audit, at the commit pinned
 # below (checklists/security.md). A different copy there is moved to ~/.claude/skills-backup/ first.
 # -Force installs even when the clone is not at ~/github/ai-playbook (the docs will then point at the wrong folder).
+# -ClaudeDir installs into another folder instead of ~/.claude (the tests use it).
 # Safe to run again after every git pull. Needs PowerShell 7 (pwsh). Run it from any folder.
 param(
     [switch]$RegisterMcp,
     [switch]$SecurityAudit,
-    [switch]$Force
+    [switch]$Force,
+    [string]$ClaudeDir = (Join-Path $HOME '.claude')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +32,10 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 }
 
 $Playbook = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).ProviderPath
-$Expected = Join-Path (Join-Path $HOME 'github') 'ai-playbook'
+$OrgJson = Join-Path $Playbook 'org/org.json'
+$OrgId = if (Test-Path -LiteralPath $OrgJson) { ([IO.File]::ReadAllText($OrgJson) | ConvertFrom-Json).id } else { $null }
+$FolderName = if ($OrgId) { "ai-playbook-$OrgId" } else { 'ai-playbook' }
+$Expected = Join-Path (Join-Path $HOME 'github') $FolderName
 # Ask the file system rather than assume its case rules: ~/github/ai-playbook must exist and be this clone.
 # On a case-sensitive macOS volume ~/github does not resolve to ~/GitHub, so the Test-Path fails there.
 $sameFolder = $false
@@ -38,9 +46,9 @@ if (Test-Path -LiteralPath $Expected -PathType Container) {
 
 Write-Output "Playbook: $Playbook"
 if (-not $sameFolder) {
-    $msg = "The playbook should be at $Expected (~/github/ai-playbook), but this clone is at $Playbook. Every doc, the global CLAUDE.md and /new-project use ~/github/ai-playbook."
+    $msg = "The playbook should be at $Expected (~/github/$FolderName), but this clone is at $Playbook. The global CLAUDE.md, /new-project and the projects' .ai/PLAYBOOK_NAME use that folder."
     if (-not $Force) {
-        $host.UI.WriteErrorLine("$msg Clone it there, under that folder name whatever the repository is called on GitHub: gh repo clone <owner>/<repo> ~/github/ai-playbook (checklists/machine-setup.md, step 3). Or use -Force to install anyway.")
+        $host.UI.WriteErrorLine("$msg Clone it there, under that folder name whatever the repository is called on GitHub: gh repo clone <owner>/<repo> ~/github/$FolderName (checklists/machine-setup.md, step 3). Or use -Force to install anyway.")
         exit 1
     }
     Write-Warning $msg
@@ -49,25 +57,41 @@ if (-not $sameFolder) {
 # ---------- 1. home/ into ~/.claude/ ----------
 
 $HomeSrc = Join-Path $Playbook 'home'
-$ClaudeDir = Join-Path $HOME '.claude'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 Write-Output ''
 Write-Output "Claude Code files ($ClaudeDir):"
+# The global CLAUDE.md is the base file plus one marked block per organization playbook installed on this machine.
+function Get-OrgBlocks([string]$Text) { return @([regex]::Matches($Text, '(?s)<!-- org:([a-z0-9]+) start -->.*?<!-- org:\1 end -->') | ForEach-Object { @{ Id = $_.Groups[1].Value; Text = $_.Value } }) }
+function Get-ClaudeMd([string]$BaseFile, [string]$Current) {
+    $text = [IO.File]::ReadAllText($BaseFile).TrimEnd()
+    $blocks = @(Get-OrgBlocks $Current | Where-Object { $_.Id -ne $OrgId })
+    $own = Join-Path $Playbook 'org/home/CLAUDE.md'
+    if ($OrgId -and (Test-Path -LiteralPath $own)) { $blocks += @{ Id = $OrgId; Text = "<!-- org:$OrgId start -->`n" + [IO.File]::ReadAllText($own).Trim() + "`n<!-- org:$OrgId end -->" } }
+    foreach ($b in ($blocks | Sort-Object { $_.Id })) { $text += "`n`n" + $b.Text }
+    return $text + "`n"
+}
+
 foreach ($file in (Get-ChildItem -LiteralPath $HomeSrc -Recurse -File -Force)) {
     $rel = [IO.Path]::GetRelativePath($HomeSrc, $file.FullName)
     $dest = Join-Path $ClaudeDir $rel
     $destDir = Split-Path -Parent $dest
     if (-not (Test-Path -LiteralPath $destDir -PathType Container)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+    $source = $file.FullName
+    if ($rel -eq 'CLAUDE.md') {
+        $current = if (Test-Path -LiteralPath $dest -PathType Leaf) { [IO.File]::ReadAllText($dest) } else { '' }
+        $source = Join-Path ([IO.Path]::GetTempPath()) ('claude-md-' + [guid]::NewGuid().ToString('N'))
+        [IO.File]::WriteAllText($source, (Get-ClaudeMd $file.FullName $current))
+    }
     if (Test-Path -LiteralPath $dest -PathType Leaf) {
-        if ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $file.FullName).Hash) {
+        if ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $source).Hash) {
             Write-Output "  same       $rel"
             continue
         }
         Copy-Item -LiteralPath $dest -Destination "$dest.bak-$stamp"
-        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+        Copy-Item -LiteralPath $source -Destination $dest -Force
         Write-Output "  updated    $rel (old copy: $rel.bak-$stamp)"
     } else {
-        Copy-Item -LiteralPath $file.FullName -Destination $dest
+        Copy-Item -LiteralPath $source -Destination $dest
         Write-Output "  installed  $rel"
     }
 }
@@ -111,13 +135,13 @@ if ($RegisterMcp) {
         if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
             Write-Output '  not registered: Claude Code (claude) is not on PATH.'
         } else {
-            $null = claude mcp get ai-playbook 2>&1
+            $null = claude mcp get $FolderName 2>&1
             if ($LASTEXITCODE -eq 0) {
-                Write-Output '  already registered with Claude Code (claude mcp get ai-playbook)'
+                Write-Output "  already registered with Claude Code (claude mcp get $FolderName)"
             } else {
                 $server = Join-Path (Join-Path $Playbook 'mcp') 'server.js'
                 # '--' quoted: an npm-installed claude is a .ps1 shim, and PowerShell would swallow a bare --.
-                claude mcp add --scope user ai-playbook '--' node $server
+                claude mcp add --scope user $FolderName '--' node $server
                 if ($LASTEXITCODE -ne 0) { throw "claude mcp add failed with code $LASTEXITCODE" }
                 Write-Output "  registered with Claude Code: node $server"
             }

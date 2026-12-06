@@ -41,16 +41,20 @@ function Copy-PlaybookDir([string]$From, [string]$To, [bool]$IsRoot) {
     }
 }
 Copy-PlaybookDir $Playbook $Dest $true
+# The starter kit for organization playbooks is for the playbook, not for projects.
+$starter = Join-Path $Dest "templates/org"
+if (Test-Path -LiteralPath $starter) { Remove-Item -LiteralPath $starter -Recurse -Force }
 
 # An organization playbook (org/org.json, see org/README.md) lays its own files over the base copy. Its standards
 # replace the example standards completely, so a project never holds another organization's files; every other folder
-# under org/ (checklists/, templates/, stacks/ and so on) adds or replaces files of the same name. org/home/ is for
-# install.ps1, and the org/ files the scripts read (org.json, checks.ps1, retrofit.json, check-host-org.sh) stay in the
+# under org/ (checklists/, templates/, stacks/ and so on) adds or replaces files of the same name. org/home/ (for
+# install.ps1), org/tests/ and the files the scripts read (org.json, checks.ps1, retrofit.json, check-host-org.sh) stay in the
 # playbook.
 $OrgDir = Join-Path $Playbook "org"
-if (Test-Path -LiteralPath (Join-Path $OrgDir "org.json")) {
+# PLAYBOOK_IGNORE_ORG=1 (the test suites) syncs as the base playbook would.
+if ($env:PLAYBOOK_IGNORE_ORG -ne "1" -and (Test-Path -LiteralPath (Join-Path $OrgDir "org.json"))) {
     foreach ($dir in (Get-ChildItem -LiteralPath $OrgDir -Directory -Force)) {
-        if ($dir.Name -eq "home" -or $SkipDirNames -contains $dir.Name) { continue }
+        if ($dir.Name -in @("home", "tests") -or $SkipDirNames -contains $dir.Name) { continue }
         $to = Join-Path $Dest $dir.Name
         if ($dir.Name -eq "standards") {
             # .ai/standards/ belongs to the playbook (project files live in .ai/decisions/), so it is safe to clear.

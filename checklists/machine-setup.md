@@ -87,6 +87,11 @@ gh repo clone <owner>/<repo> ai-playbook
 
 Put your other project clones in `~/github/` too. The docs use `~/github/<repo>` for them.
 
+An organization playbook (`templates/org/README.md`) is cloned beside it as `ai-playbook-<id>`, the id in its
+`org/org.json`, for example `gh repo clone <owner>/<org-repo> ai-playbook-acme`. Run its `scripts/install.ps1` too: it
+adds the organization's lines to the global `CLAUDE.md` and registers its own MCP server (`ai-playbook-acme`), next
+to the others.
+
 ## 4. Install the Claude Code files
 
 Works from any folder:

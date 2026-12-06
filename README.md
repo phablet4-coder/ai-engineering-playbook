@@ -92,6 +92,14 @@ Organization standards (optional): `standards/` holds two example organizations,
 `scripts/check-standard.ps1` and `scripts/check-host.sh`. A project owned by "Personal" runs the general checks only.
 To add your organization: `standards/README.md`, "Adapting this to your organization".
 
+### Organization playbooks
+To keep organizations apart, give each one its own private playbook built on this one:
+`pwsh ~/github/ai-playbook/scripts/new-org-playbook.ps1 -Id acme -Name 'Acme Schools'` makes
+`~/github/ai-playbook-acme`, with this playbook as its `upstream`. It holds only that organization's standards and
+checks (under `org/`), never another's, and pulls changes from here with `scripts/update-from-base.ps1`. Several
+playbooks sit side by side on one machine; each project names its own in `.ai/PLAYBOOK_NAME`. How it works:
+`templates/org/README.md`.
+
 ## Keep it small
 `AGENTS.md` loads every turn and costs context. Keep it under about 1,500 tokens.
 Stack files load on demand. Add new ones instead of growing AGENTS.md.
@@ -104,11 +112,12 @@ Stack files load on demand. Add new ones instead of growing AGENTS.md.
 - `standards/` organization standards: two examples, Org A and Org B, to replace with your own (`standards/README.md`)
 - `skills/` reusable procedures: code audit, doc drift, deploy status, status tracker
 - `agents/` the reviewer agent template
+- `templates/org/` the starter kit for an organization playbook (`templates/org/README.md`)
 - `templates/` TASK and HANDOFF, CLAUDE.md and GEMINI.md, the standard docs (CURRENT-STATUS, decisions, history), the project profile, `exception.md` (one file per approved exception to an organization standard), and the GitHub security workflow
 - `home/` the files `scripts/install.ps1` copies into `~/.claude/` on every machine: the global `CLAUDE.md` and the `/new-project` command. Not copied into projects
 - `checklists/` machine setup for Windows, macOS and Linux (`machine-setup.md`) and the live test that proves a machine works (`live-test.md`), project setup, security checks (`security.md`: the scan, the probe of the running app, the review and the deep audit, and what each needs), definition of done, the release checklist for projects under an organization standard (`release.md`), and `retrofit.md`, which moves an existing app onto a standard
 - `tools/` scripts that run inside a project: the security scan, the probe of a running app in its local container, and the test wrapper that asks a cloud model for a second opinion
-- `scripts/` PowerShell 7 scripts that run the same on Windows, macOS and Linux: `install.ps1` (machine setup), `bootstrap.sh` (a new macOS or Linux machine), sync, `add-mcp.ps1` (a project's MCP servers), plus `check-standard.ps1` and `check-host.sh`, the release checkers, and `retrofit-plan.ps1`, which turns a `check-standard` run into a retrofit plan (`scripts/README-check-standard.md`; tests in `scripts/tests/`). Not copied into projects
+- `scripts/` PowerShell 7 scripts that run the same on Windows, macOS and Linux: `install.ps1` (machine setup), `bootstrap.sh` (a new macOS or Linux machine), sync, `add-mcp.ps1` (a project's MCP servers), plus `check-standard.ps1` and `check-host.sh`, the release checkers, and `retrofit-plan.ps1`, which turns a `check-standard` run into a retrofit plan (`scripts/README-check-standard.md`; tests in `scripts/tests/`), and `new-org-playbook.ps1` and `update-from-base.ps1` for organization playbooks. Not copied into projects
 - `mcp/` the playbook MCP server: a read-only server any MCP client can ask for the rule on X, a project's decision path, the project profile template, a `check-standard` run or a retrofit plan (`mcp/README.md`). Runs from this clone; not copied into projects
 
 ## Before first use
