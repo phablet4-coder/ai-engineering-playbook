@@ -1,0 +1,22 @@
+# Aider drives the local model in LM Studio. See .ai/decisions/tool-roles.md.
+model: lm_studio/qwen/qwen2.5-coder-14b
+set-env:
+  - LM_STUDIO_API_BASE=http://localhost:1234/v1
+  - LM_STUDIO_API_KEY=lm-studio
+
+# Always-loaded rules for the local model (read-only).
+read:
+  - .ai/AGENTS.md
+
+# Commit after each change. After every edit, run the tests through the wrapper.
+# The wrapper can ask a cloud model for a second opinion when the same tests keep
+# failing. That is off unless the project has an escalation.json. See tool-roles.md.
+# Everything after the script path is this project's test command. No quotes around it.
+auto-commits: true
+test-cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File .ai/tools/test-with-escalation.ps1 docker compose run --rm api composer test
+auto-test: true
+
+analytics-disable: true
+check-update: false
+show-model-warnings: false
+gitignore: false

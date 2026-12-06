@@ -1,0 +1,29 @@
+# The playbook's own security scan: the same as templates/github/security-scan.yml, which projects copy, except that
+# here the script lives in tools/ instead of .ai/tools/. See checklists/security.md.
+name: Security scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history, so gitleaks sees every commit. Pinned to a commit: actions/checkout v7.0.1.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The reports stay on the runner and are not uploaded: they describe real weaknesses.
+      - name: Scan
+        shell: pwsh
+        run: ./tools/security-scan.ps1 -OutDir "$env:RUNNER_TEMP/security-scan"

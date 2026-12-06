@@ -1,0 +1,19 @@
+<!-- Your global Claude Code instructions. install.ps1 copies this file to ~/.claude/CLAUDE.md. It is written in your
+voice ("my projects", "ask me"), because you are the one telling Claude Code how you work. Edit it in the playbook
+before you install: drop the tools you don't use (see decisions/tool-roles.md, "Running with fewer tools") and set
+<owner>/<repo> below. -->
+
+# How my projects are built
+
+My projects run through one pipeline: a local model (LM Studio, driven by Aider) scaffolds, Antigravity (`agy`) refines, Claude Code writes tasks and tests and reviews, Docker runs everything, GitHub is the hub.
+
+The rules, templates and setup steps live in the playbook clone at `~/github/ai-playbook` (GitHub: `<owner>/<repo>`). `~` is the home folder on every OS: `C:\Users\<me>` on Windows, `/Users/<me>` on macOS, `/home/<me>` on Linux. This file is installed from the playbook's `home/CLAUDE.md` by `scripts/install.ps1`; change it there, not here.
+
+- Starting a new project or setting up an existing one: read and follow `~/github/ai-playbook/checklists/project-setup.md`.
+- Setting up a machine, or a tool is missing: `~/github/ai-playbook/checklists/machine-setup.md`.
+- Apps owned by an organization with a standard in `~/github/ai-playbook/standards/`: follow `standards/README.md` (the decision tree). It wins over the generic stack files where they differ.
+- In a project that has a `.ai/` folder: read the project's `CLAUDE.md` and `.ai/decisions/tool-roles.md` before working.
+- Branch first, then commit. Ask before pushing, opening a pull request or merging.
+- Before any pull request or version build (a release, a tag, an app store or TestFlight build, a deploy): run the full security check in `~/github/ai-playbook/checklists/security.md`, "Before every pull request or version build", in every project, with or without a `.ai/` folder. Don't open the pull request or start the build until it passes, or I have accepted each remaining finding.
+- Playbook scripts are PowerShell 7: run them with `pwsh` on every OS, never Windows PowerShell 5.1.
+- When you give me a command to run myself (aider, docker, git, anything), always say which folder to run it from: start the command block with `cd <full path>`, or say it works from any folder. Give paths as `~/github/...` with forward slashes so the same command works on Windows, macOS and Linux.
