@@ -350,7 +350,8 @@ if (-not (Test-Path -LiteralPath $ProfilePath)) {
 }
 
 if ($P) {
-    # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list, or an empty required answer.
+    # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list ("a / b"), or an empty required answer. A single
+    # answer in the template is a default that an organization playbook filled in, so a profile may keep it.
     $TplPath = if ($OrgDef) { Join-Path $OrgDir 'templates/project-profile.md' } else { '' }
     if (-not $TplPath -or -not (Test-Path -LiteralPath $TplPath)) { $TplPath = Join-Path $Playbook 'templates/project-profile.md' }
     $Tpl = if (Test-Path -LiteralPath $TplPath) { Read-ProfileTable $TplPath } else { $null }
@@ -363,7 +364,7 @@ if ($P) {
         if ($a -cmatch 'REPLACE') { $why = 'still says REPLACE' }
         elseif ($a -match 'YYYY-MM-DD') { $why = 'date not filled in' }
         elseif ($a -eq '' -and $Required -contains $k) { $why = 'no answer' }
-        elseif ($Tpl -and $Tpl.Contains($k) -and $Tpl[$k].Answer -ne '' -and $a -eq $Tpl[$k].Answer) { $why = 'still the template''s list of options' }
+        elseif ($Tpl -and $Tpl.Contains($k) -and $Tpl[$k].Answer -match ' / ' -and $a -eq $Tpl[$k].Answer) { $why = 'still the template''s list of options' }
         if ($why) {
             $placeholderRows++
             Add-Check 'profile.placeholder' $PlaceholderStatus "Profile row '$($row.Question)' $why" $ProfileRel
