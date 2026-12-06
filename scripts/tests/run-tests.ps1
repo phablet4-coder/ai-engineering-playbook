@@ -551,6 +551,17 @@ try {
         Assert-True ((& $st 'profile.org') -contains 'PASS') 'a profile naming the organization passes profile.org'
         Assert-True ((& $st 'acme.roles') -contains 'WARN') 'org/checks.ps1 runs (acme.roles)'
         Assert-True (@($j.checks | Where-Object { $_.id -match '^org[ab]\.' }).Count -eq 0) "the example organizations' checks do not run"
+        # A fixed default in the organization's profile template is a valid answer, not a placeholder.
+        [void][IO.Directory]::CreateDirectory((Join-Path $orgPb 'org/templates'))
+        $tl = (Get-Content (Join-Path $orgPb 'templates/project-profile.md')) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 |'
+        $tl | Set-Content -LiteralPath (Join-Path $orgPb 'org/templates/project-profile.md')
+        (Get-Content -LiteralPath $pf) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 |' | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True (@($j.checks | Where-Object { $_.id -eq 'profile.placeholder' -and $_.message -match 'Server OS' }).Count -eq 0) 'a fixed default from the organization template is not a placeholder'
+        (Get-Content -LiteralPath $pf) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 / Oracle Linux 9 |' | Set-Content -LiteralPath $pf
+        Remove-Item -LiteralPath (Join-Path $orgPb 'org/templates') -Recurse -Force
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True (@($j.checks | Where-Object { $_.id -eq 'profile.placeholder' -and $_.status -eq 'FAIL' -and $_.message -match 'Server OS' }).Count -eq 1) 'a list of options copied from the template is still a placeholder'
         $plan = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/retrofit-plan.ps1') -Target $proj -Stdout | Out-String
         Assert-True ($plan -match 'acme\.roles[^\n]*standards/org\.md') 'retrofit-plan uses org/retrofit.json for the organization''s check ids'
         (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Org A |' | Set-Content -LiteralPath $pf
