@@ -25,7 +25,7 @@ Which machines need what:
 | Git | Everything is a Git repo | Every machine |
 | GitHub CLI (`gh`) | Clone the private repos, pull requests | Every machine |
 | PowerShell 7 (`pwsh`) | The playbook scripts and the Aider test wrapper | Every machine |
-| Docker | Every project runs and tests in Docker | Every machine |
+| Docker | Every project runs and tests in Docker; the security scan and probe run their tools in it | Every machine |
 | Node.js 20 or later | The playbook MCP server (`mcp/`) | Every machine that runs Claude Code |
 | Claude Code (`claude`) | Writes tasks and tests, reviews | Every machine you work on |
 | Aider (`aider`) | Drives the local model | Machines that run the local model |
@@ -63,6 +63,7 @@ After installing:
 - Windows: PowerShell 7 runs local scripts out of the box (its policy is RemoteSigned). If it says running scripts is
   disabled, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 - The host needs no Python or PHP. Projects run them in Docker.
+- Security tools (`checklists/security.md`, "What you need"): nothing to install. The scan and the probe download their pinned Docker images the first time they run, about 4.5 GB in all (OWASP ZAP is about 3.5 GB of it). Keep that much disk free for Docker. On Linux, use Docker Engine 20.10 or later.
 
 ## 2. Sign in
 

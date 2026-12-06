@@ -49,7 +49,7 @@ The machine must already be set up with `checklists/machine-setup.md` (the same 
 2. Local model: `aider --read .ai/tasks/<id>-<name>.md <files the task allows>`, then "Implement the task." Claude Code can run this itself with `--message`, `--yes-always --no-pretty --no-stream`.
 3. Claude Code reviews on `refine/<id>`: runs the tests, adds a failing test for each finding, writes `.ai/HANDOFF.md`.
 4. Antigravity fixes the findings: `agy --print-timeout 240s "-p=<prompt>"` from the project folder. Do not pass `--mode accept-edits`; headless runs then deny every command.
-5. Claude Code checks the fix and the tests, runs `pwsh .ai/tools/security-scan.ps1` and its security review of the diff, then asks before pushing, opening the pull request and merging. A deep audit before a release: `checklists/security.md`, part 3.
+5. Claude Code checks the fix and the tests, runs `pwsh .ai/tools/security-scan.ps1`, the probe against the app's local container when the change touches pages, routes, sign-in or database code (`pwsh .ai/tools/security-probe.ps1`), and its security review of the diff, then asks before pushing, opening the pull request and merging. A deep audit before a release: `checklists/security.md`, part 4.
 
 ## What the local model is for
 - Good: one small, well-specified change in one or two short files, with tests written first.

@@ -1,4 +1,4 @@
-# Usage: pwsh .ai/tools/security-scan.ps1 [-Path <repo>] [-Only secrets,deps,code] [-OutDir <folder>]
+# Usage: pwsh .ai/tools/security-scan.ps1 [-Path <repo>] [-Only secrets,deps,code,sql] [-OutDir <folder>]
 #
 # Security scan of one repo, in Docker, with pinned scanner images. The same on Windows, macOS, Linux and in GitHub
 # Actions. Run it from the repo root (or give -Path). See .ai/checklists/security.md.
@@ -6,6 +6,10 @@
 #   deps     osv-scanner  every lockfile (composer.lock, package-lock.json, requirements.txt, poetry.lock, Cargo.lock
 #                         and more). Fails on a score of 7.0 or more (high, critical) in a package that is not dev-only.
 #   code     semgrep      the p/default rules. Fails on ERROR. WARNING and INFO are reported.
+#   sql      this script  database code: SQL run from a string built with values (EXEC(), sp_executesql, EXECUTE ... ||),
+#                         xp_cmdshell, and logins given more than they need, in .sql files; queries built by joining
+#                         strings in PHP and Python. Needs no Docker. Fails on each; items to check by hand are reported.
+# The scanner images are pinned by tag and digest, so a moved tag cannot change what runs.
 # Findings that were checked and are not a problem go in .security-accepted.json at the repo root, each with a reason and
 # a review date. An entry past its review date accepts nothing.
 # What leaves the machine: osv-scanner sends package names and versions to osv.dev; semgrep downloads its rules
@@ -14,25 +18,29 @@
 # Exit code: 0 nothing failing, 1 findings that fail, 2 the scan could not run.
 param(
     [string]$Path = '.',
-    [string[]]$Only = @('secrets', 'deps', 'code'),
+    [string[]]$Only = @('secrets', 'deps', 'code', 'sql'),
     [string]$OutDir
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'security-common.ps1')
 $Images = [ordered]@{
-    secrets = 'ghcr.io/gitleaks/gitleaks:v8.30.1'
-    deps    = 'ghcr.io/google/osv-scanner:v2.7.1'
-    code    = 'semgrep/semgrep:1.188.0'
+    secrets = 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f'
+    deps    = 'ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde'
+    code    = 'semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8'
 }
+$Parts = @('secrets', 'deps', 'code', 'sql')
 $HighScore = 7.0
 
 $Only = @($Only -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
-$bad = @($Only | Where-Object { -not $Images.Contains($_) })
-if ($bad.Count) { Write-Output "Unknown scan: $($bad -join ', '). Use secrets, deps, code."; exit 2 }
+$bad = @($Only | Where-Object { $Parts -notcontains $_ })
+if ($bad.Count) { Write-Output "Unknown scan: $($bad -join ', '). Use secrets, deps, code, sql."; exit 2 }
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) { Write-Output "No such folder: $Path"; exit 2 }
 $Repo = (Resolve-Path -LiteralPath $Path).Path
-$null = & docker info --format '{{.ServerVersion}}' 2>&1
-if ($LASTEXITCODE -ne 0) { Write-Output 'Docker is not running. Start Docker Desktop and run the scan again.'; exit 2 }
+if (@($Only | Where-Object { $Images.Contains($_) }).Count) {
+    $null = & docker info --format '{{.ServerVersion}}' 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output 'Docker is not running. Start Docker Desktop and run the scan again.'; exit 2 }
+}
 $top = & git -C $Repo rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $top) { Write-Output "$Repo is not inside a git repository. The scan needs git to know which files belong to the project."; exit 2 }
 $Repo = (Resolve-Path -LiteralPath $top).Path
@@ -47,39 +55,9 @@ $History = Join-Path $Work 'history.git'
 [void][IO.Directory]::CreateDirectory($Snapshot)
 if (-not $OutDir) { $OutDir = Join-Path ([IO.Path]::GetTempPath()) ('security-scan-' + (Split-Path $Repo -Leaf) + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 [void][IO.Directory]::CreateDirectory($OutDir)
-$Today = (Get-Date).Date
 
-# --- Accepted findings ---------------------------------------------------------------------------------------------
-$Accepted = @()
-$Problems = New-Object System.Collections.Generic.List[string]
-$AcceptFile = Join-Path $Repo '.security-accepted.json'
-if (Test-Path -LiteralPath $AcceptFile) {
-    try { $raw = Get-Content -LiteralPath $AcceptFile -Raw | ConvertFrom-Json } catch { Write-Output ".security-accepted.json is not valid JSON: $($_.Exception.Message)"; exit 2 }
-    $i = 0
-    foreach ($e in @($raw.accepted)) {
-        $i++
-        $missing = @('tool', 'id', 'reason', 'approvedBy', 'approvedOn', 'reviewBy' | Where-Object { -not $e.$_ })
-        $review = [datetime]::MinValue
-        if ($missing.Count) { $Problems.Add("entry $i ($($e.id)) is missing $($missing -join ', '): it accepts nothing"); continue }
-        if (-not [datetime]::TryParseExact([string]$e.reviewBy, 'yyyy-MM-dd', $null, 'None', [ref]$review)) { $Problems.Add("entry $i ($($e.id)): reviewBy '$($e.reviewBy)' is not yyyy-MM-dd: it accepts nothing"); continue }
-        if ($review -lt $Today) { $Problems.Add("entry $i ($($e.id)) passed its review date $($e.reviewBy): it accepts nothing until it is checked again"); continue }
-        $Accepted += [pscustomobject]@{ Tool = [string]$e.tool; Id = [string]$e.id; File = [string]$e.file; Package = [string]$e.package; Used = $false; N = $i }
-    }
-}
-
-function Find-Accepted([string]$Tool, [string[]]$Ids, [string]$File, [string]$Package) {
-    foreach ($a in $Accepted) {
-        if ($a.Tool -ne $Tool) { continue }
-        $idHit = $false
-        foreach ($id in $Ids) { if ($id -and ($id -eq $a.Id -or $id.EndsWith('.' + $a.Id))) { $idHit = $true } }
-        if (-not $idHit) { continue }
-        if ($a.File -and $a.File -ne $File) { continue }
-        if ($a.Package -and $a.Package -ne $Package) { continue }
-        $a.Used = $true
-        return $a
-    }
-    return $null
-}
+$err = Read-SecurityAccepted $Repo
+if ($err) { Write-Output $err; exit 2 }
 
 # Runs a scanner image with a source folder mounted read-only at /src. Returns stdout; stderr goes to a log in OutDir.
 function Invoke-Scanner([string]$Name, [string]$Source, [string[]]$DockerArgs) {
@@ -91,6 +69,86 @@ function Invoke-Scanner([string]$Name, [string]$Source, [string[]]$DockerArgs) {
     return @{ Out = ($out -join "`n"); Code = $LASTEXITCODE; Log = $log }
 }
 
+# --- The sql part's rules --------------------------------------------------------------------------------------------
+# Database code that runs a string as SQL is only safe when the string is built from fixed text and QUOTENAME(), and
+# every value goes in as a parameter. "Stored procedures only" does not cover a procedure that builds such a string.
+$SqlSkipDirs = '(^|/)(vendor|node_modules|dist|build|\.venv|venv)/'
+$SqlFail = @(
+    @{ Id = 'exec-dynamic'; Re = '\bEXEC(?:UTE)?\s*\('; Why = 'EXEC() runs a string as SQL with no parameters. Use sp_executesql with parameters' }
+    @{ Id = 'dynamic-sql-concat'; Re = '\bsp_executesql\s+(?:@\w+\s*=\s*)?(?:N?''(?:[^'']|'''')*''|@\w+)\s*\+'; Why = 'the statement passed to sp_executesql is joined from parts in the call. Build it from fixed text, pass values as parameters' }
+    @{ Id = 'dynamic-sql-concat'; Re = '\bEXECUTE\b[^;]*\|\|'; Why = 'EXECUTE runs a string joined with ||. Use format() with %I and %L, or EXECUTE ... USING' }
+    @{ Id = 'dynamic-sql-concat'; Re = '\bEXECUTE\s+format\s*\([^;]*%s'; Why = 'format() with %s puts a value in the SQL text as is. Use %I for names and %L for values, or USING' }
+    @{ Id = 'xp-cmdshell'; Re = '\bxp_cmdshell\b'; Why = 'xp_cmdshell runs operating system commands from the database' }
+    @{ Id = 'grant-high-privilege'; Re = '\bALTER\s+ROLE\s+\[?(?:db_owner|db_ddladmin|db_securityadmin|db_accessadmin)\]?\s+ADD\s+MEMBER|\bsp_addrolemember\s+(?:@rolename\s*=\s*)?N?''(?:db_owner|db_ddladmin|db_securityadmin|db_accessadmin)''|\bALTER\s+SERVER\s+ROLE\s+\[?sysadmin|\bsp_addsrvrolemember\b|\bGRANT\s+(?:ALL\b|CONTROL\b|IMPERSONATE\b|ALTER\s+ANY\b|TAKE\s+OWNERSHIP\b)|\bSUPERUSER\b'; Why = 'a login or role gets owner or admin rights. An app login needs only what it runs' }
+)
+$SqlReview = @(
+    @{ Id = 'sp_executesql'; Re = '\bsp_executesql\b'; Why = 'check the statement is built only from fixed text and QUOTENAME(), and every value is a parameter' }
+    @{ Id = 'prepare-from'; Re = '\bPREPARE\s+\w+\s+FROM\b'; Why = 'check the prepared statement is built only from fixed text, and values go in with EXECUTE ... USING' }
+    @{ Id = 'grant-table'; Re = '\bGRANT\s+(?:SELECT|INSERT|UPDATE|DELETE)\b[\w\s,\[\]\.]*\bON\b|\b(?:db_datareader|db_datawriter)\b'; Why = 'the login reads or writes tables directly. Where the standard is stored procedures only, grant EXECUTE only' }
+)
+$SqlCallPhp = '(?:\b(?:sqlsrv_query|sqlsrv_prepare|odbc_exec|odbc_prepare|mysqli_query|pg_query)|->(?:query|prepare|exec))\s*\('
+$SqlJoinPhp = '"\s*\.\s*\$|\$[\w\[\]''"\->]+\s*\.\s*["'']|''\s*\.\s*\$|"[^"]*(?:\{\$|\$\w)'
+$SqlWords = '(?i)\b(?:select|insert|update|delete|exec|execute|call|from|where)\b'
+$SqlCallPy = '\.execute(?:many)?\s*\(\s*(?:[rbu]?f["'']|["''][^"'']*["'']\s*(?:%|\+|\.format\b))'
+
+# Blanks out comments, keeping string literals and line numbers as they are.
+function Remove-SqlComments([string]$Text) {
+    return [regex]::Replace($Text, '/\*[\s\S]*?\*/|--[^\r\n]*|''(?:[^'']|'''')*''', {
+        param($m)
+        if ($m.Value.StartsWith("'")) { return $m.Value }
+        return [regex]::Replace($m.Value, '[^\r\n]', ' ')
+    })
+}
+
+# A line that builds dynamic SQL by joining a variable into text. The variable being built (SET @sql = @sql + N'...')
+# and parameters named inside the text (N'... = @id') are fine; so are QUOTENAME() and casts to a number or date.
+function Test-SqlJoin([string]$Line) {
+    if ($Line -notmatch "'") { return $false }
+    $acc = if ($Line -match '(?i)^\s*(?:SET|SELECT|DECLARE)\s+@(\w+)') { $Matches[1] } else { '' }
+    $l = [regex]::Replace($Line, '(?i)\bQUOTENAME\s*\([^)]*\)', 'q')
+    $l = [regex]::Replace($l, '(?i)\b(?:TRY_)?(?:CAST|CONVERT)\s*\([^)]*\b(?:INT|BIGINT|SMALLINT|TINYINT|BIT|DECIMAL|NUMERIC|DATE|DATETIME2?|UNIQUEIDENTIFIER)\b[^)]*\)', 'n')
+    $l = [regex]::Replace($l, "N?'(?:[^']|'')*'", "''")
+    foreach ($m in [regex]::Matches($l, '(?<!@)(?:\+\s*@(\w+)|@(\w+)\s*\+)')) {
+        $name = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+        if ($name -ne $acc) { return $true }
+    }
+    return $false
+}
+
+# Returns one object per finding (Kind FAIL or REVIEW), plus one with Kind 'files' giving how many files were read.
+function Get-SqlFindings([string]$Root) {
+    $out = New-Object System.Collections.Generic.List[object]
+    $count = 0
+    foreach ($file in (Get-ChildItem -LiteralPath $Root -Recurse -File -Include '*.sql', '*.php', '*.py' -ErrorAction SilentlyContinue)) {
+        $rel = $file.FullName.Substring($Root.Length).TrimStart('\', '/').Replace('\', '/')
+        if ($rel -match $SqlSkipDirs) { continue }
+        $count++
+        $text = [IO.File]::ReadAllText($file.FullName)
+        $ext = $file.Extension.ToLowerInvariant()
+        if ($ext -eq '.sql') { $text = Remove-SqlComments $text }
+        $lines = $text -split '\r?\n'
+        $dynamic = $ext -eq '.sql' -and $text -match '(?i)\bsp_executesql\b|\bEXEC(?:UTE)?\s*\(|\bEXECUTE\s+(?:format\b|N?)|\bPREPARE\b'
+        for ($n = 0; $n -lt $lines.Count; $n++) {
+            $line = $lines[$n]
+            $hit = $null
+            if ($ext -eq '.sql') {
+                foreach ($r in $SqlFail) { if ($line -match "(?i)$($r.Re)") { $hit = @{ Kind = 'FAIL'; Id = $r.Id; Why = $r.Why }; break } }
+                if (-not $hit -and $dynamic -and (Test-SqlJoin $line)) { $hit = @{ Kind = 'FAIL'; Id = 'dynamic-sql-concat'; Why = 'a variable is joined into SQL text that is then run. Pass it as a parameter, or QUOTENAME() it if it is a name' } }
+                if (-not $hit) { foreach ($r in $SqlReview) { if ($line -match "(?i)$($r.Re)") { $hit = @{ Kind = 'REVIEW'; Id = $r.Id; Why = $r.Why }; break } } }
+            } elseif ($ext -eq '.php') {
+                if ($line -match '^\s*(?://|#|\*)') { continue }
+                if ($line -match "(?i)$SqlCallPhp" -and $line -match $SqlWords -and $line -match $SqlJoinPhp) { $hit = @{ Kind = 'FAIL'; Id = 'sql-concat-php'; Why = 'a query is built by joining a variable into the SQL text. Use ? placeholders and pass the values' } }
+            } else {
+                if ($line -match '^\s*#') { continue }
+                if ($line -match $SqlCallPy) { $hit = @{ Kind = 'FAIL'; Id = 'sql-concat-py'; Why = 'a query is built with an f-string, %, + or format(). Use placeholders and pass the values' } }
+            }
+            if ($hit) { $out.Add([pscustomobject]@{ Kind = $hit.Kind; Id = $hit.Id; File = $rel; Line = $n + 1; Why = $hit.Why }) }
+        }
+    }
+    $out.Add([pscustomobject]@{ Kind = 'files'; Count = $count })
+    return $out
+}
+
 $Rows = New-Object System.Collections.Generic.List[object]
 $Failed = $false
 $Broken = $false
@@ -98,7 +156,7 @@ $Broken = $false
 Write-Output "Security scan of $Repo"
 try {
 
-if ($Only -contains 'deps' -or $Only -contains 'code') {
+if ($Only -contains 'deps' -or $Only -contains 'code' -or $Only -contains 'sql') {
     $list = (& git -C $Repo ls-files -z --cached --others --exclude-standard) -join "`n"
     if ($LASTEXITCODE -ne 0) { Write-Output 'git ls-files failed: cannot list the project files.'; exit 2 }
     foreach ($rel in ($list -split "`0")) {
@@ -192,15 +250,32 @@ if ($Only -contains 'code') {
     }
 }
 
+# --- sql: database code, checked by this script ----------------------------------------------------------------
+if ($Only -contains 'sql') {
+    $fail = @(); $report = @(); $acc = 0; $files = 0
+    foreach ($f in (Get-SqlFindings $Snapshot)) {
+        if ($f.Kind -eq 'files') { $files = $f.Count; continue }
+        if (Find-Accepted 'sql' @($f.Id) $f.File '') { $acc++; continue }
+        $line = "    {0}  {1}:{2}  {3}" -f $f.Id, $f.File, $f.Line, $f.Why
+        if ($f.Kind -eq 'FAIL') { $fail += $line } else { $report += $line }
+    }
+    if ($files -eq 0) { $Rows.Add(@('sql', 'ok', 'no .sql, .php or .py files')) }
+    else {
+        $status = if ($fail.Count) { 'FAIL' } else { 'ok' }
+        $Rows.Add(@('sql', $status, "$($fail.Count) failing, $($report.Count) to check by hand (reported), $acc accepted, in $files file(s)"))
+        foreach ($l in $fail) { $Rows.Add(@('', '', $l)) }
+        if ($report.Count) { $Rows.Add(@('', '', '  reported, not failing:')); foreach ($l in $report) { $Rows.Add(@('', '', $l)) } }
+        if ($fail.Count) { $Failed = $true }
+    }
+}
+
 } finally {
     Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-foreach ($row in $Rows) {
-    if ($row[0]) { Write-Output ("  {0,-8} {1,-5} {2}" -f $row[0], $row[1], $row[2]) } else { Write-Output $row[2] }
-}
-foreach ($a in $Accepted) { if (-not $a.Used -and $Only -contains @{ gitleaks = 'secrets'; osv = 'deps'; semgrep = 'code' }[$a.Tool]) { $Problems.Add("entry $($a.N) ($($a.Id)) matched nothing: fixed, or misspelled? Remove it") } }
-foreach ($p in $Problems) { Write-Output "  warn  .security-accepted.json $p" }
+$toolOf = @{ secrets = 'gitleaks'; deps = 'osv'; code = 'semgrep'; sql = 'sql' }
+Add-UnusedAcceptedWarnings @($Only | ForEach-Object { $toolOf[$_] })
+Write-SecurityRows $Rows
 Write-Output "Full reports (keep private, never commit): $OutDir"
 
 if ($Broken) { exit 2 }

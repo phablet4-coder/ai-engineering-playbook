@@ -372,6 +372,126 @@ try {
     Assert-True ($LASTEXITCODE -eq 2) 'a folder that is not a git repository exits 2'
     }
 
+    Write-Output 'security-scan.ps1, sql part'
+    $Scan = Join-Path (Split-Path -Parent $Scripts) 'tools/security-scan.ps1'
+    $Probe = Join-Path (Split-Path -Parent $Scripts) 'tools/security-probe.ps1'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Output '  skip  needs PowerShell 7' } else {
+    $d = Join-Path ([IO.Path]::GetTempPath()) ('sec-sql-' + [guid]::NewGuid().ToString('N'))
+    foreach ($sub in 'db', 'web', 'vendor/lib') { [void][IO.Directory]::CreateDirectory((Join-Path $d $sub)) }
+    [void]$script:Temps.Add($d)
+    $good = @(
+        'CREATE PROCEDURE dbo.sorted @id INT, @col SYSNAME AS'
+        'BEGIN'
+        "  DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.people WHERE id = @id ORDER BY ' + QUOTENAME(@col);"
+        "  SET @sql = @sql + N' OPTION (RECOMPILE)';"
+        "  EXEC sp_executesql @sql, N'@id INT', @id = @id;"
+        '  EXEC dbo.other @id;'
+        '  -- EXEC(@sql) in a comment is not code'
+        'END'
+        'GRANT EXECUTE ON SCHEMA::dbo TO app_login;'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $d 'db/good.sql'), $good)
+    [IO.File]::WriteAllText((Join-Path $d 'web/good.php'), "<?php`n`$r = sqlsrv_query(`$conn, '{CALL dbo.search(?, ?)}', [`$name, `$col]);`n")
+    [IO.File]::WriteAllText((Join-Path $d 'vendor/lib/skip.sql'), 'EXEC(@x);')
+    git -C $d init -q -b main; git -C $d add -A
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -match 'sql\s+ok\s+0 failing, 1 to check by hand') "parameters, QUOTENAME() and EXECUTE-only grants pass; sp_executesql is reported (exit $LASTEXITCODE)"
+    Assert-True ($out -notmatch 'vendor/') 'vendor folders are not checked'
+
+    $bad = @(
+        'CREATE PROCEDURE dbo.search @name NVARCHAR(100) AS'
+        "  DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.people WHERE name = ''' + @name + N'''';"
+        '  EXEC(@sql);'
+        "  EXEC sp_executesql N'SELECT * FROM t WHERE a = ' + @name;"
+        "EXEC xp_cmdshell 'dir';"
+        'ALTER ROLE db_owner ADD MEMBER app_login;'
+        'GRANT SELECT ON dbo.people TO app_login;'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $d 'db/bad.sql'), $bad)
+    [IO.File]::WriteAllText((Join-Path $d 'web/bad.php'), "<?php`n`$r = sqlsrv_query(`$conn, ""SELECT * FROM t WHERE id = "" . `$_GET['id']);`n")
+    [IO.File]::WriteAllText((Join-Path $d 'web/bad.py'), "cur.execute(f""SELECT * FROM t WHERE id = {i}"")`ncur.execute(""SELECT * FROM t WHERE id = %s"", (i,))`n")
+    git -C $d add -A
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 1) "dynamic SQL built from a value fails (exit $LASTEXITCODE)"
+    foreach ($id in 'dynamic-sql-concat  db/bad.sql:2', 'exec-dynamic  db/bad.sql:3', 'dynamic-sql-concat  db/bad.sql:4', 'xp-cmdshell  db/bad.sql:5', 'grant-high-privilege  db/bad.sql:6', 'grant-table  db/bad.sql:7', 'sql-concat-php  web/bad.php:2', 'sql-concat-py  web/bad.py:1') {
+        Assert-True ($out.Contains($id)) "reports $id"
+    }
+    Assert-True ($out -notmatch 'web/bad.py:2') 'a Python query with placeholders passes'
+
+    $acc = @('dynamic-sql-concat', 'exec-dynamic', 'xp-cmdshell', 'grant-high-privilege', 'sql-concat-php', 'sql-concat-py') | ForEach-Object { @{ tool = 'sql'; id = $_; reason = 'test fixture'; approvedBy = 'test'; approvedOn = $script:Approved; reviewBy = $script:Review } }
+    [IO.File]::WriteAllText((Join-Path $d '.security-accepted.json'), (@{ accepted = $acc } | ConvertTo-Json -Depth 5))
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -match '\d+ accepted') "accepted sql findings pass (exit $LASTEXITCODE)"
+
+    $pinned = $true
+    foreach ($f in $Scan, $Probe) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f), "(?m)^\s+\w+\s+= '([^']+/[^']+)'")) { if ($m.Groups[1].Value -notmatch ':[\w.\-]+@sha256:[0-9a-f]{64}$') { $pinned = $false; Write-Output "    not pinned by digest: $($m.Groups[1].Value)" } }
+    }
+    Assert-True $pinned 'every scanner image is pinned by tag and digest'
+
+    Write-Output 'security-probe.ps1'
+    $null = & pwsh -NoProfile -File $Probe -Target 'https://example.com'
+    Assert-True ($LASTEXITCODE -eq 2) 'a target that is not localhost is refused without -Network'
+    $null = & pwsh -NoProfile -File $Probe -Target 'ftp://localhost/'
+    Assert-True ($LASTEXITCODE -eq 2) 'a target that is not http or https is refused'
+    $null = & pwsh -NoProfile -File $Probe -Target 'http://localhost:8080' -Only 'api'
+    Assert-True ($LASTEXITCODE -eq 2) 'the api part without -ApiSpec exits 2'
+
+    $null = & docker info --format '{{.ServerVersion}}' 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output '  skip  the rest needs Docker running' } else {
+    # A tiny app with an unsafe cookie and a database error page, run with the Python inside the ZAP image.
+    $zapImage = ([regex]::Match([IO.File]::ReadAllText($Probe), "zap\s+= '([^']+)'")).Groups[1].Value
+    $app = Join-Path ([IO.Path]::GetTempPath()) ('probe-app-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($app); [void]$script:Temps.Add($app)
+    $py = @(
+        'from http.server import BaseHTTPRequestHandler, HTTPServer'
+        'from urllib.parse import unquote'
+        'class H(BaseHTTPRequestHandler):'
+        '    def do_GET(s):'
+        '        p = unquote(s.path)'
+        '        if p.startswith("/item") and "''" in p: code, body = 500, "SQLSTATE[42000]: [Microsoft][ODBC Driver 18 for SQL Server]Incorrect syntax"'
+        '        elif p in ("/", "/item"): code, body = 200, "<html><body><a href=\"/item\">item</a></body></html>"'
+        '        else: code, body = 404, "not found"'
+        '        s.send_response(code); s.send_header("Content-Type", "text/html")'
+        '        if code == 200: s.send_header("Set-Cookie", "sid=abc; Path=/")'
+        '        s.end_headers(); s.wfile.write(body.encode())'
+        '    def log_message(s, *a): pass'
+        'HTTPServer(("0.0.0.0", 8000), H).serve_forever()'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $app 'app.py'), $py)
+    $net = 'probe-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $name = 'probe-app-' + $net.Substring(11)
+    try {
+        $null = & docker network create $net 2>&1
+        $null = & docker run -d --name $name --network $net -v "${app}:/app:ro" --entrypoint python3 $zapImage /app/app.py 2>&1
+        foreach ($i in 1..20) { $null = & docker exec $name python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/')" 2>&1; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
+
+        $null = & pwsh -NoProfile -File $Probe -Target 'http://example.com' -Network $net -Only checks
+        Assert-True ($LASTEXITCODE -eq 2) 'a host that is not a container on the network is refused'
+
+        $repo = Join-Path $app 'repo'; [void][IO.Directory]::CreateDirectory($repo)
+        $out = & pwsh -NoProfile -File $Probe -Target "http://${name}:8000" -Network $net -Paths '/item' -Path $repo -OutDir (Join-Path $app 'out1') | Out-String
+        Assert-True ($LASTEXITCODE -eq 1) "a database error page and a bare cookie fail (exit $LASTEXITCODE)"
+        Assert-True ($out -match 'error-leak-sql\s+/item \(quote') 'the database error after a quote is reported'
+        Assert-True ($out -match 'cookie-httponly\s+cookie sid' -and $out -match 'cookie-samesite\s+cookie sid') 'the cookie without HttpOnly and SameSite is reported'
+        Assert-True ($out -match 'passive\s+(FAIL|ok)\s+\d+ high or medium') 'the ZAP baseline ran and was read'
+        Assert-True (Test-Path (Join-Path $app 'out1/zap-passive.json')) 'the ZAP report is written to the report folder'
+
+        $acc = @(
+            @{ tool = 'probe'; id = 'error-leak-sql'; file = '/item' }
+            @{ tool = 'probe'; id = 'cookie-httponly'; file = 'sid' }
+            @{ tool = 'probe'; id = 'cookie-samesite'; file = 'sid' }
+        ) | ForEach-Object { $_ + @{ reason = 'test fixture'; approvedBy = 'test'; approvedOn = $script:Approved; reviewBy = $script:Review } }
+        [IO.File]::WriteAllText((Join-Path $repo '.security-accepted.json'), (@{ accepted = $acc } | ConvertTo-Json -Depth 5))
+        $out = & pwsh -NoProfile -File $Probe -Target "http://${name}:8000" -Network $net -Paths '/item' -Only checks -Path $repo -OutDir (Join-Path $app 'out2') | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and $out -match 'checks\s+ok' -and $out -notmatch '  warn  ') "accepted probe findings pass (exit $LASTEXITCODE)"
+    } finally {
+        $null = & docker rm -f $name 2>&1
+        $null = & docker network rm $net 2>&1
+    }
+    }
+    }
+
     if ($Templates) {
         $github = Join-Path $HOME 'github'
         foreach ($t in (Join-Path $github 'orga-desktop-template'), (Join-Path $github 'orga-web-desktop-template')) {

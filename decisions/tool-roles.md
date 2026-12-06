@@ -14,7 +14,7 @@ The GitHub repo is the hub. Every tool opens the same local clone and hands work
 1. You or the reviewer writes `.ai/tasks/<id>.md`.
 2. The local model builds it on `local/<id>`, fills `.ai/HANDOFF.md` and opens a PR.
 3. Antigravity refines on `refine/<id>`, branched from `local/<id>`, and updates HANDOFF.md.
-4. Claude Code runs the code review, the security scan (`.ai/tools/security-scan.ps1`) and the security review on the PR. GitHub Actions runs the same scan. See `checklists/security.md`.
+4. Claude Code runs the code review, the security scan (`.ai/tools/security-scan.ps1`), the probe of the running app (`.ai/tools/security-probe.ps1`) and the security review on the PR. GitHub Actions runs the same scan. See `checklists/security.md`.
 5. CI is green and the review is clean, then you merge. No agent merges to `main`.
 
 ## Rules

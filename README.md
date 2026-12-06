@@ -13,7 +13,8 @@ MIT licensed: see `LICENSE`.
 - **PowerShell 7 (`pwsh`)** on every OS. Every script is PowerShell 7, so it behaves the same on Windows, macOS and
   Linux. On macOS: `brew install powershell`. Linux: Microsoft's install page for your distribution. Windows: the
   "PowerShell 7" app, never Windows PowerShell 5.1.
-- **Docker**, **Git** and the **GitHub CLI** (`gh`).
+- **Docker**, **Git** and the **GitHub CLI** (`gh`). The security tools run in Docker: their images take about 4.5 GB of
+  disk, downloaded the first time each one runs.
 - The AI tools you use: Claude Code, and optionally Antigravity, Aider with LM Studio. You don't need all of them: see
   "Running with fewer tools" in `decisions/tool-roles.md`.
 
@@ -32,17 +33,29 @@ Copy what you want into your own repo or your agents' instructions:
 - `checklists/done.md`: the definition of done.
 
 ### Level 2: the security gate (any repo, Docker and `pwsh`)
-Copy `tools/security-scan.ps1` into a repo and `templates/github/security-scan.yml` to `.github/workflows/`. From the
+Copy `tools/security-scan.ps1`, `tools/security-common.ps1` and `tools/security-probe.ps1` into one folder of a repo,
+and `templates/github/security-scan.yml` to `.github/workflows/`. From the
 repo folder, with Docker running:
 
 ```powershell
 pwsh ./security-scan.ps1 -Path .
 ```
 
-It runs gitleaks (secrets in all git history), osv-scanner (vulnerable packages) and semgrep (unsafe code) in pinned
-Docker images, and exits 0 only when nothing fails. False alarms go in `.security-accepted.json`, approved by a person,
+It runs gitleaks (secrets in all git history), osv-scanner (vulnerable packages) and semgrep (unsafe code) in Docker
+images pinned by digest, plus its own check of database code (SQL run from strings built with values, over-broad
+grants, queries joined from strings in PHP and Python), and exits 0 only when nothing fails. False alarms go in `.security-accepted.json`, approved by a person,
 with a review date. The CI workflow runs it on every pull request, every push to `main` and weekly. Details:
-`checklists/security.md`. (In a project set up at level 3, the script lives at `.ai/tools/security-scan.ps1`.)
+`checklists/security.md`. (In a project set up at level 3, the scripts live in `.ai/tools/`.)
+
+Then test the running app. Start it in its local Docker container and point the probe at it:
+
+```powershell
+pwsh ./security-probe.ps1 -Target http://web:80 -Network myapp_default -Paths /login.php
+```
+
+It runs OWASP ZAP (a passive crawl by default; active attacks and an OpenAPI scan on request) and checks cookie flags
+and error pages for database errors and stack traces. It only tests a local container: `localhost`, or a container on
+the Docker network you name.
 
 ### Level 3: the full pipeline
 Clone the playbook, install it, and set projects up through it.
@@ -93,8 +106,8 @@ Stack files load on demand. Add new ones instead of growing AGENTS.md.
 - `agents/` the reviewer agent template
 - `templates/` TASK and HANDOFF, CLAUDE.md and GEMINI.md, the standard docs (CURRENT-STATUS, decisions, history), the project profile, `exception.md` (one file per approved exception to an organization standard), and the GitHub security workflow
 - `home/` the files `scripts/install.ps1` copies into `~/.claude/` on every machine: the global `CLAUDE.md` and the `/new-project` command. Not copied into projects
-- `checklists/` machine setup for Windows, macOS and Linux (`machine-setup.md`) and the live test that proves a machine works (`live-test.md`), project setup, security checks (`security.md`: the scan, the review and the deep audit), definition of done, the release checklist for projects under an organization standard (`release.md`), and `retrofit.md`, which moves an existing app onto a standard
-- `tools/` scripts that run inside a project: the security scan, and the test wrapper that asks a cloud model for a second opinion
+- `checklists/` machine setup for Windows, macOS and Linux (`machine-setup.md`) and the live test that proves a machine works (`live-test.md`), project setup, security checks (`security.md`: the scan, the probe of the running app, the review and the deep audit, and what each needs), definition of done, the release checklist for projects under an organization standard (`release.md`), and `retrofit.md`, which moves an existing app onto a standard
+- `tools/` scripts that run inside a project: the security scan, the probe of a running app in its local container, and the test wrapper that asks a cloud model for a second opinion
 - `scripts/` PowerShell 7 scripts that run the same on Windows, macOS and Linux: `install.ps1` (machine setup), `bootstrap.sh` (a new macOS or Linux machine), sync, `add-mcp.ps1` (a project's MCP servers), plus `check-standard.ps1` and `check-host.sh`, the release checkers, and `retrofit-plan.ps1`, which turns a `check-standard` run into a retrofit plan (`scripts/README-check-standard.md`; tests in `scripts/tests/`). Not copied into projects
 - `mcp/` the playbook MCP server: a read-only server any MCP client can ask for the rule on X, a project's decision path, the project profile template, a `check-standard` run or a retrofit plan (`mcp/README.md`). Runs from this clone; not copied into projects
 
