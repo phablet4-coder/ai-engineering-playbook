@@ -1,0 +1,17 @@
+{
+  "about": "One organization's playbook. Read by scripts/check-standard.ps1, scripts/sync-playbook.ps1 and the MCP server. See org/README.md.",
+  "id": "myorg",
+  "name": "My Org",
+  "profileMatch": "\bmy\s*org\b",
+  "standardFile": "org.md",
+  "shapes": ["web"],
+  "defaultShape": "web",
+  "notes": [],
+  "profileDefaults": {},
+  "profileDefaultsProtected": {},
+  "profileDefaultsPublic": {
+    "Sign-in provider now": "None",
+    "Sign-in provider later": "None (public app)",
+    "Roles": "None (public app)"
+  }
+}

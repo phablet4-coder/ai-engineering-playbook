@@ -20,7 +20,7 @@ $Dest = Join-Path $Target ".ai"
 # playbook's own CI; projects copy templates/github/ instead). Only the root README.md and .gitignore are skipped, so
 # standards/README.md is synced.
 $SkipDirNames = @("tasks", "scripts", ".git", "node_modules")
-$SkipRootDirs = @("mcp", "home", ".github")
+$SkipRootDirs = @("mcp", "home", ".github", "org")
 $SkipRootFiles = @("README.md", ".gitignore")
 # OS clutter that can sit in a clone (Finder, Explorer) is never copied.
 $SkipFileNames = @(".DS_Store", "Thumbs.db", "desktop.ini")
@@ -42,9 +42,31 @@ function Copy-PlaybookDir([string]$From, [string]$To, [bool]$IsRoot) {
 }
 Copy-PlaybookDir $Playbook $Dest $true
 
+# An organization playbook (org/org.json, see org/README.md) lays its own files over the base copy. Its standards
+# replace the example standards completely, so a project never holds another organization's files; every other folder
+# under org/ (checklists/, templates/, stacks/ and so on) adds or replaces files of the same name. org/home/ is for
+# install.ps1, and the org/ files the scripts read (org.json, checks.ps1, retrofit.json, check-host-org.sh) stay in the
+# playbook.
+$OrgDir = Join-Path $Playbook "org"
+if (Test-Path -LiteralPath (Join-Path $OrgDir "org.json")) {
+    foreach ($dir in (Get-ChildItem -LiteralPath $OrgDir -Directory -Force)) {
+        if ($dir.Name -eq "home" -or $SkipDirNames -contains $dir.Name) { continue }
+        $to = Join-Path $Dest $dir.Name
+        if ($dir.Name -eq "standards") {
+            # .ai/standards/ belongs to the playbook (project files live in .ai/decisions/), so it is safe to clear.
+            if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }
+        }
+        [void][IO.Directory]::CreateDirectory($to)
+        Copy-PlaybookDir $dir.FullName $to $false
+    }
+}
+
 $Version = git -C $Playbook describe --tags --always 2>$null
 if (-not $Version) { $Version = "untagged" }
 Set-Content -LiteralPath (Join-Path $Dest "PLAYBOOK_VERSION") -Value $Version
+# Which playbook this project follows: the clone's folder name (for example ai-playbook-myorg). Tools and the global
+# CLAUDE.md use it to find the right playbook when a machine has more than one.
+Set-Content -LiteralPath (Join-Path $Dest "PLAYBOOK_NAME") -Value (Split-Path -Leaf $Playbook)
 
 $ClaudeMd = Join-Path $Target "CLAUDE.md"
 if (-not (Test-Path -LiteralPath $ClaudeMd)) {

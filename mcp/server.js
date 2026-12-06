@@ -20,6 +20,7 @@ import {
   getDecisionPath,
   getProfileTemplate,
   getRetrofitPlan,
+  orgContext,
   listStandardFiles,
   listStandards,
   readSection,
@@ -58,7 +59,25 @@ function safe(fn) {
   };
 }
 
-const orgSchema = z.enum(OWNERS).describe('Owner: orga (Org A), orgb (Org B), or personal (no organization standard)');
+// The owners this playbook serves: the example organizations and Personal, or the one organization of an organization
+// playbook (org/org.json). Read once at start; a playbook that cannot be found falls back to the examples.
+function ownerContext() {
+  try {
+    return orgContext(findPlaybookRoot());
+  } catch {
+    return null;
+  }
+}
+function ownersFor() {
+  return ownerContext()?.owners ?? OWNERS;
+}
+function ownersHelp() {
+  const ctx = ownerContext();
+  if (ctx?.single) return `Owner: ${ctx.single.id} (${ctx.single.name})`;
+  return 'Owner: orga (Org A), orgb (Org B), or personal (no organization standard)';
+}
+
+const orgSchema = z.enum(ownersFor()).describe(ownersHelp());
 const shapeSchema = z.enum(SHAPES).describe('App shape: desktop, web, or web-and-desktop');
 const usersSchema = z.array(z.enum(USERS)).max(3).describe('Who uses it: any of staff, students, families');
 

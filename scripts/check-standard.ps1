@@ -7,6 +7,8 @@
 # Exit code 0 only when nothing FAILs. -Template turns the project profile's REPLACE rows into warnings (for the
 # template repositories). -Json prints one JSON object instead (for the playbook MCP server and retrofit-plan.ps1).
 # Pinned versions and fixed lists come from standards/versions.json (updated at the quarterly review).
+# In an organization playbook (one with org/org.json) the profile must name that organization, its standards and
+# versions.json come from org/standards/, and org/checks.ps1 adds its own checks. See org/README.md.
 # How to add a check: scripts/README-check-standard.md.
 # Runs in PowerShell 7 (pwsh) on Windows, macOS and Linux, and in Windows PowerShell 5.1. Run it from any folder.
 param(
@@ -24,6 +26,11 @@ $Playbook = Split-Path -Parent $PSScriptRoot
 $script:Results = New-Object System.Collections.ArrayList
 $script:Exceptions = New-Object System.Collections.ArrayList
 $PlaceholderStatus = if ($Template) { 'WARN' } else { 'FAIL' }
+# An organization playbook: one organization, described in org/org.json (org/README.md).
+$OrgDir = Join-Path $Playbook 'org'
+$OrgDef = $null
+$orgJson = Join-Path $OrgDir 'org.json'
+if (Test-Path -LiteralPath $orgJson) { $OrgDef = [IO.File]::ReadAllText($orgJson) | ConvertFrom-Json }
 
 function Add-Check {
     param([string]$Id, [string]$Status, [string]$Message, [string]$File = '')
@@ -209,7 +216,8 @@ $script:PlaybookVersion = 'unknown'
 $pv = @(Invoke-GitLines $Playbook @('describe', '--tags', '--always'))
 if ($script:GitExit -eq 0 -and $pv.Count -gt 0) { $script:PlaybookVersion = $pv[0] }
 
-$script:VersionsPath = Join-Path $Playbook 'standards/versions.json'
+$script:VersionsPath = Join-Path $OrgDir 'standards/versions.json'
+if (-not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $Playbook 'standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $TargetFull '.ai/standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) {
     $script:VersionsReviewed = 'missing'
@@ -342,7 +350,8 @@ if (-not (Test-Path -LiteralPath $ProfilePath)) {
 
 if ($P) {
     # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list, or an empty required answer.
-    $TplPath = Join-Path $Playbook 'templates/project-profile.md'
+    $TplPath = Join-Path $OrgDir 'templates/project-profile.md'
+    if (-not (Test-Path -LiteralPath $TplPath)) { $TplPath = Join-Path $Playbook 'templates/project-profile.md' }
     $Tpl = if (Test-Path -LiteralPath $TplPath) { Read-ProfileTable $TplPath } else { $null }
     $Required = @('project name', 'what it does (one sentence)', 'owning organization', 'app shape', 'who uses it', 'protected or public', 'profile written')
     $placeholderRows = 0
@@ -363,6 +372,11 @@ if ($P) {
 
     # Organization
     $orgAns = Get-Answer $P 'owning organization'
+    if ($OrgDef) {
+        $orgRe = if ($OrgDef.profileMatch) { $OrgDef.profileMatch } else { '' + [regex]::Escape($OrgDef.name) + '' }
+        if ($orgAns -match "(?i)$orgRe") { $Org = $OrgDef.id; Add-Check 'profile.org' 'PASS' "Owning organization: $($OrgDef.name)" $ProfileRel }
+        else { Add-Check 'profile.org' 'FAIL' "This is the $($OrgDef.name) playbook: the owning organization must be $($OrgDef.name) (found '$orgAns')" $ProfileRel }
+    } else {
     $isI = $orgAns -match '\borg\s*-?\s*a\b'
     $isK = $orgAns -match '\borg\s*-?\s*b\b'
     $isP = $orgAns -match '\bpersonal\b'
@@ -370,6 +384,7 @@ if ($P) {
     elseif ($isI -and -not $isK) { $Org = 'orga'; Add-Check 'profile.org' 'PASS' 'Owning organization: Org A' $ProfileRel }
     elseif ($isK -and -not $isI) { $Org = 'orgb'; Add-Check 'profile.org' 'PASS' 'Owning organization: Org B' $ProfileRel }
     else { Add-Check 'profile.org' 'FAIL' "Owning organization must be exactly one of Org A, Org B or Personal (found '$orgAns')" $ProfileRel }
+    }
 
     # Shape
     $shapeAns = (Get-Answer $P 'app shape').ToLower()
@@ -384,6 +399,7 @@ if ($P) {
         $shapeName = @{ desktop = 'Desktop'; web = 'Web'; webdesktop = 'Web and desktop' }[$Shape]
         $orgName = if ($Org -eq 'orgb') { 'Org B' } elseif ($Org -eq 'orga') { 'Org A' } else { 'its organization' }
         $allowed = @()
+        if ($OrgDef -and $Org -eq $OrgDef.id) { $orgName = $OrgDef.name; $allowed = @($OrgDef.shapes) }
         if ($Org -eq 'orga') { $allowed = @('desktop', 'webdesktop') }
         if ($Org -eq 'orgb') { $allowed = @('web') }
         if ($Org -and $Org -ne 'personal' -and $allowed -notcontains $Shape) {
@@ -957,6 +973,13 @@ else { Add-Check 'pinned.versions' 'SKIP' 'No package.json, Cargo.toml or Pretti
 # Code placeholders left behind (deploy examples are skipped: they are filled in on the host).
 $phCode = @(Find-InFiles @($CodeFiles | Where-Object { (Get-Ext $_) -ne '.example' -and (Get-Name $_) -notmatch '\.example\.' -and $_ -notmatch '(?i)(^|/)docs/' }) '(?<!WITH\s)\bREPLACE(_[A-Z_]+)?\b(?!\s*\()' -CaseSensitive)
 if ($phCode.Count -gt 0) { Add-Check 'placeholders.code' 'WARN' "REPLACE placeholders left in code or config ($($phCode.Count))" (Format-Hits $phCode) }
+
+# ---------- the organization's own checks (org/checks.ps1) ----------
+
+# Dot-sourced, so it sees every variable and helper above: $Org, $P, $Shape, $Protected, $Students, $HasWeb,
+# $HasDesktop, $ProjFiles, $PhpFiles, Add-Check, Find-InFiles, Get-Text, Format-Hits and the rest.
+$orgChecks = Join-Path $OrgDir 'checks.ps1'
+if ($OrgDef -and $Org -eq $OrgDef.id -and (Test-Path -LiteralPath $orgChecks)) { . $orgChecks }
 
 # ---------- 11. by hand (release checklist items a script cannot see) ----------
 

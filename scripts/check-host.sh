@@ -12,6 +12,9 @@
 #   --secrets     a secrets file or folder whose files must be mode 600 or 640 (repeat)
 #   --web-root    a web root that must not hold a .env file (repeat); nginx "root" lines are added automatically
 #   --warn-days   warn when a certificate expires within this many days (default 21)
+# An organization playbook adds its own checks in check-host-org.sh: put it next to this file (or leave it in the
+# playbook's org/ folder). It sets ORG, ORG_NAME, ORG_OS_ID, ORG_OS_VERSION, ORG_OS_NAME and ORG_MAC (SELinux or
+# AppArmor), and may define org_checks, which runs after the other checks.
 # Some checks need root (nginx -t, AppArmor profile counts). Run with sudo for the full result; without it those
 # checks say SKIP or WARN instead of guessing.
 # Output: one line per check, PASS / WARN / FAIL / SKIP. Exit code 0 only when nothing FAILs.
@@ -50,6 +53,13 @@ IN_CONTAINER=0; { [ -f /.dockerenv ] || [ -f /run/.containerenv ] || grep -qaE '
 json_value() {  # file key  -> first "key": "value" (string) or number
     grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}[0-9.]*" "$1" 2>/dev/null | head -1 | sed 's/.*:[[:space:]]*"\{0,1\}//'
 }
+# An organization playbook's own server rules (see the header).
+HERE=$(cd "$(dirname "$0")" && pwd)
+for f in "$HERE/check-host-org.sh" "$HERE/../org/check-host-org.sh"; do
+    # shellcheck disable=SC1090
+    if [ -r "$f" ]; then . "$f"; break; fi
+done
+
 if [ -n "$VERSIONS" ]; then
     if [ -r "$VERSIONS" ]; then
         v=$(json_value "$VERSIONS" newestRelease); [ -n "$NEWEST" ] || NEWEST="$v"
@@ -72,6 +82,14 @@ if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
     OS_ID=$(. /etc/os-release; echo "${ID:-}"); OS_VER=$(. /etc/os-release; echo "${VERSION_ID:-}"); OS_NAME=$(. /etc/os-release; echo "${PRETTY_NAME:-$ID}")
 fi
+if [ -n "${ORG_OS_ID:-}" ]; then
+    # One organization (an organization playbook): its own baseline OS. A version of 9 matches 9.x.
+    if [ "$OS_ID" = "$ORG_OS_ID" ] && { [ "$OS_VER" = "$ORG_OS_VERSION" ] || [ "${OS_VER%%.*}" = "$ORG_OS_VERSION" ]; }; then
+        out PASS os.version "$OS_NAME (${ORG_NAME:-$ORG} baseline: $ORG_OS_NAME $ORG_OS_VERSION)"
+    else
+        out FAIL os.version "$OS_NAME: ${ORG_NAME:-$ORG} servers run $ORG_OS_NAME $ORG_OS_VERSION (a new major release needs a written decision)"
+    fi
+else
 if [ -z "$ORG" ]; then
     case "$OS_ID" in ubuntu) ORG=orga ;; ol|rhel|almalinux|rocky) ORG=orgb ;; esac
 fi
@@ -80,11 +98,12 @@ case "$ORG:$OS_ID" in
     orgb:ol)        if [ "${OS_VER%%.*}" = "9" ]; then out PASS os.version "$OS_NAME (Org B baseline: Oracle Linux 9)"; else out FAIL os.version "$OS_NAME: Org B servers run Oracle Linux 9 (a new major release needs a written decision)"; fi ;;
     *)              out FAIL os.version "$OS_NAME is not a baseline OS for ${ORG:-either organization} (Org A: Ubuntu 24.04; Org B: Oracle Linux 9)" ;;
 esac
+fi
 
 # ---------- SELinux / AppArmor ----------
 if [ $IN_CONTAINER -eq 1 ]; then
     out SKIP mac.enforcing "Inside a container: SELinux/AppArmor belong to the host kernel"
-elif [ "$OS_ID" = "ol" ] || [ "$ORG" = "orgb" ]; then
+elif [ "${ORG_MAC:-}" = "SELinux" ] || { [ "${ORG_MAC:-}" != "AppArmor" ] && { [ "$OS_ID" = "ol" ] || [ "$ORG" = "orgb" ]; }; }; then
     if have getenforce; then
         mode=$(getenforce 2>/dev/null)
         if [ "$mode" = "Enforcing" ]; then out PASS mac.enforcing "SELinux is enforcing"
@@ -224,6 +243,9 @@ if have docker || [ -S /var/run/docker.sock ] || have containerd; then
 else
     out PASS docker.absent "No Docker on this host"
 fi
+
+# ---------- the organization's own checks ----------
+if command -v org_checks >/dev/null 2>&1; then org_checks; fi
 
 echo
 if [ $FAILS -gt 0 ]; then res=FAIL; elif [ $WARNS -gt 0 ]; then res='PASS with warnings'; else res=PASS; fi
