@@ -105,13 +105,24 @@ if (Test-Path -LiteralPath $Path -PathType Container) {
 }
 $err = Read-SecurityAccepted $Repo
 if ($err) { Write-Output $err; exit 2 }
-if (-not $OutDir) { $OutDir = Join-Path ([IO.Path]::GetTempPath()) ('security-probe-' + $TargetHost + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+$defaultOut = -not $OutDir
+if ($defaultOut) { $OutDir = Join-Path ([IO.Path]::GetTempPath()) ('security-probe-' + $TargetHost + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 [void][IO.Directory]::CreateDirectory($OutDir)
+# The reports describe real weaknesses: in a shared temp folder, only this user may read them.
+if ($defaultOut -and -not $IsWindows) { & chmod 0700 $OutDir 2>$null }
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
-$Work = Join-Path ([IO.Path]::GetTempPath()) ('security-probe-work-' + [guid]::NewGuid().ToString('N'))
+# The work folder holds the sign-in header and the raw results. ZAP and curl run as their own users inside the
+# containers, so on Linux and macOS the folder itself must be writable by all; its parent is open to this user only,
+# so no other user on this computer can reach it. The containers reach it through the mount.
+$WorkRoot = Join-Path ([IO.Path]::GetTempPath()) ('security-probe-work-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($WorkRoot)
+$Work = Join-Path $WorkRoot 'w'
 [void][IO.Directory]::CreateDirectory($Work)
-# ZAP and curl run as their own users inside the containers; on Linux and macOS they need to write here.
-if (-not $IsWindows) { & chmod 0777 $Work 2>$null }
+if (-not $IsWindows) {
+    & chmod 0700 $WorkRoot 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Output "Could not make $WorkRoot private (chmod 0700)."; exit 2 }
+    & chmod 0777 $Work 2>$null
+}
 
 $AuthEnv = @()
 $AuthFile = $null
@@ -258,7 +269,7 @@ if ($Only -contains 'checks') {
 
 } finally {
     if ($AuthHeaderEnv) { Remove-Item Env:ZAP_AUTH_HEADER, Env:ZAP_AUTH_HEADER_VALUE, Env:ZAP_AUTH_HEADER_SITE -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $toolOf = @{ passive = 'zap'; active = 'zap'; api = 'zap'; checks = 'probe' }
