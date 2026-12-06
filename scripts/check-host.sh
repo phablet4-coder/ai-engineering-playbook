@@ -58,8 +58,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 for f in "$HERE/check-host-org.sh" "$HERE/../org/check-host-org.sh"; do
     [ -r "$f" ] || continue
     # Load it only if this user or root owns it and nobody else can change it: the script often runs with sudo.
-    owner=$(stat -c '%u' "$f" 2>/dev/null); mode=$(stat -c '%a' "$f" 2>/dev/null)
-    if [ -z "$owner" ] || { [ "$owner" != "0" ] && [ "$owner" != "$(id -u)" ]; } || [ $(( 0$mode & 022 )) -ne 0 ]; then
+    owner=$(stat -c '%u' "$f" 2>/dev/null); perm=$(stat -c '%A' "$f" 2>/dev/null)
+    others_write=0
+    case "$perm" in ?????w????|????????w?) others_write=1 ;; esac
+    if [ -z "$owner" ] || [ -z "$perm" ] || { [ "$owner" != "0" ] && [ "$owner" != "$(id -u)" ]; } || [ "$others_write" = 1 ]; then
         out FAIL org.hook "$f is not loaded: another user owns it or can change it (chown it to root, chmod 644)"
         break
     fi
