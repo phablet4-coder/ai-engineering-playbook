@@ -1,9 +1,11 @@
-# AI engineering playbook
+# Passing the AI Baton
 
-Rules, templates, checklists and scripts that let a local model, Antigravity and Claude Code work on the same project
-without stepping on each other. A local model (LM Studio, 16B or smaller, driven by Aider) scaffolds, Antigravity
-refines, and Claude Code writes the tasks and tests and reviews the work. Docker runs everything, GitHub is the hub, and
-every pull request and version build passes a security check first. See `decisions/tool-roles.md` for who does what.
+A relay-style playbook of rules, templates, checklists and scripts that lets multiple AI models work on the same project
+without stepping on each other. Like a relay race, each tool runs one leg and passes the baton cleanly through Git
+branches and `.ai/HANDOFF.md`: a local model (LM Studio, 16B or smaller, driven by Aider) scaffolds, Antigravity
+refines, and Claude Code writes the tasks and tests and reviews the work. The model that wrote a change never approves
+it, Docker runs everything, GitHub is the hub, and every pull request and version build passes a security check first.
+See `decisions/tool-roles.md` for who does what.
 
 MIT licensed: see `LICENSE`.
 
