@@ -7,7 +7,7 @@ Apply to every project. Owner standards may be stricter.
 - Service addresses and provider details come from config, never typed into code.
 - Two audiences, two apps: a user-facing app and a staff tool are separate apps, even when they share code.
 - Every remote action (an update, a push to devices, a scheduled job) has a kill switch that works without a new build.
-- Plain language in every screen, doc and email.
+- Every screen, doc and email follows ASD-STE100 Simplified Technical English (`core/writing.md`).
 - Every command given to a person says which folder to run it from.
 - Help guides ship inside the app, generated from the real source with sample data. Staff guides never ship in a user app.
 

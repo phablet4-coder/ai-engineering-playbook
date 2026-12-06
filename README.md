@@ -26,7 +26,8 @@ You don't have to take all of it. Each level works without the next.
 
 ### Level 1: the rules and templates (no setup)
 Copy what you want into your own repo or your agents' instructions:
-- `core/RULES.md`: 21 rules for every agent (checks, reviews, secrets, shipping).
+- `core/RULES.md`: 22 rules for every agent (checks, reviews, secrets, shipping, writing).
+- `core/writing.md`: the writing standard, ASD-STE100 Simplified Technical English, for every document people read.
 - `templates/TASK.md` and `templates/HANDOFF.md`: the task file an agent builds from, and the handoff it fills in.
 - `AGENTS.md`: short rules for a small local model, with stop conditions instead of guessing.
 - `skills/`: code audit, doc drift, deploy status, status tracker.
@@ -105,7 +106,7 @@ playbooks sit side by side on one machine; each project names its own in `.ai/PL
 Stack files load on demand. Add new ones instead of growing AGENTS.md.
 
 ## Layout
-- `core/` rules every agent follows in every project (`core/RULES.md`), plus engineering, web security, UI and AI-feature guides and a Claude Code settings baseline
+- `core/` rules every agent follows in every project (`core/RULES.md`), plus the writing standard (ASD-STE100), engineering, web security, UI and AI-feature guides and a Claude Code settings baseline
 - `AGENTS.md` always-loaded rules for the local model
 - `decisions/` how to choose Tauri vs web, which tool plays which role, and which MCP servers a project can use (`mcp-servers.md`)
 - `stacks/` one file per stack: Docker, PHP API, Python API, React + TypeScript client, Tauri
