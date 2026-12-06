@@ -9,7 +9,7 @@ My projects run through one pipeline: a local model (LM Studio, driven by Aider)
 
 The rules, templates and setup steps live in the playbook clone at `~/github/ai-playbook` (GitHub: `<owner>/<repo>`). `~` is the home folder on every OS: `C:\Users\<me>` on Windows, `/Users/<me>` on macOS, `/home/<me>` on Linux. This file is installed from the playbook's `home/CLAUDE.md` by `scripts/install.ps1`; change it there, not here.
 
-An organization can have its own playbook, cloned beside it as `~/github/ai-playbook-<org>`. A project follows the playbook named in its `.ai/PLAYBOOK_NAME` (no such file: `ai-playbook`). Below, `~/github/ai-playbook` means that project's playbook folder: in a project whose `.ai/PLAYBOOK_NAME` says `ai-playbook-acme`, read it as `~/github/ai-playbook-acme`. Never use one organization's playbook for another organization's project.
+An organization can have its own playbook, cloned beside it as `~/github/ai-playbook-<org>`. A project follows the playbook named in its `.ai/PLAYBOOK_NAME` (no such file: `ai-playbook`). Below, `~/github/ai-playbook` means that project's playbook folder: in a project whose `.ai/PLAYBOOK_NAME` says `ai-playbook-acme`, read it as `~/github/ai-playbook-acme`. A project with no `.ai/PLAYBOOK_NAME` yet (a new one) uses the playbook of the organization that owns it: if only one playbook is cloned on this machine, that one; if several, ask me which. Never use one organization's playbook for another organization's project.
 
 - Starting a new project or setting up an existing one: read and follow `~/github/ai-playbook/checklists/project-setup.md`.
 - Setting up a machine, or a tool is missing: `~/github/ai-playbook/checklists/machine-setup.md`.
