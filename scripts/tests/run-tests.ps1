@@ -219,6 +219,10 @@ try {
     $r = Invoke-CheckJson $d
     $k = @(Get-Line $r 'tabler.assets')
     Assert-True ($k.Count -eq 1 -and $k[0].status -eq 'SKIP' -and $k[0].message -match 'shared/ui') 'an older profile''s Desktop UI kit row is still read'
+    (Get-Content -LiteralPath $pf) -replace '^\| App shape \|.*$', '| App shape | Web and desktop | |' | Set-Content -LiteralPath $pf -Encoding UTF8
+    $r = Invoke-CheckJson $d
+    Assert-True ((Get-Status $r 'tabler.assets') -contains 'FAIL') 'an older Desktop UI kit row of shared/ui still leaves the web side on Tabler'
+    (Get-Content -LiteralPath $pf) -replace '^\| App shape \|.*$', '| App shape | Desktop | |' | Set-Content -LiteralPath $pf -Encoding UTF8
     (Get-Content -LiteralPath $pf) -replace '^\| Desktop UI kit \|.*$', '| UI kit | Tabler in Tauri | |' | Set-Content -LiteralPath $pf -Encoding UTF8
     $r = Invoke-CheckJson $d
     Assert-True ((Get-Status $r 'tabler.assets') -contains 'FAIL') 'UI kit Tabler without its files FAILs'

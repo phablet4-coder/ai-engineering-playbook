@@ -433,10 +433,13 @@ if ($P) {
     if ($protRow -and $protRow.Answer -notmatch 'REPLACE' -and $protRow.Answer -ne '') { $Protected = $protRow.Answer -match '\bprotected\b' }
     # 'UI kit' row; older profiles have 'Desktop UI kit'. Unset means the standard's default: Tabler for anything with a
     # web side. Any other kit named here turns the Tabler checks off (ui-appearance.md, "Using your own UI kit").
+    # The older row names the desktop app's kit only: a web side still uses Tabler, whatever it says.
     $kit = (Get-Answer $P 'ui kit').Trim()
-    if (-not $kit) { $kit = (Get-Answer $P 'desktop ui kit').Trim() }
+    $desktopRowOnly = $false
+    if (-not $kit) { $kit = (Get-Answer $P 'desktop ui kit').Trim(); $desktopRowOnly = [bool]$kit }
     $kitSet = $kit -and $kit -notmatch 'REPLACE' -and $kit -notmatch '^n/?a$'
-    $TablerKit = ($kit -match 'tabler') -or (-not $kitSet -and (($Shape -eq 'web') -or ($Shape -eq 'webdesktop')))
+    $hasWebSide = ($Shape -eq 'web') -or ($Shape -eq 'webdesktop')
+    $TablerKit = ($kit -match 'tabler') -or ($hasWebSide -and (-not $kitSet -or $desktopRowOnly))
     if ($kitSet) { $KitName = $kit }
 }
 
