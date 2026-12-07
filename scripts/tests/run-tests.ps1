@@ -568,6 +568,37 @@ try {
         $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
         Assert-True ((& $st 'profile.org') -contains 'FAIL') 'a profile naming another organization fails profile.org'
 
+        # "database": "postgresql" in org.json: prepared statements in place of stored procedures.
+        (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Acme Schools |' | Set-Content -LiteralPath $pf
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'api'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'migrations'))
+        [IO.File]::WriteAllText((Join-Path $proj 'api/good.php'), @'
+<?php
+$s = $db->prepare("SELECT id FROM accounts WHERE id = ? AND kind = :kind");
+$t = $db->prepare('SELECT id FROM accounts WHERE id = $1');
+'@)
+        [IO.File]::WriteAllText((Join-Path $proj 'migrations/001_init.sql'), "CREATE TABLE IF NOT EXISTS accounts (id int);`nCREATE OR REPLACE FUNCTION purge_accounts() RETURNS void AS `$`$ DELETE FROM accounts `$`$ LANGUAGE sql;`n")
+        $ojPath = Join-Path $orgPb 'org/org.json'
+        $ojText = [IO.File]::ReadAllText($ojPath)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-procs-only') -contains 'FAIL' -and (& $st 'sql.php-prepared').Count -eq 0) 'by default (SQL Server) a prepared query still fails sql.php-procs-only'
+        $pg = $ojText | ConvertFrom-Json
+        $pg | Add-Member -NotePropertyName database -NotePropertyValue 'postgresql'
+        [IO.File]::WriteAllText($ojPath, ($pg | ConvertTo-Json -Depth 10))
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-prepared') -contains 'PASS' -and (& $st 'sql.php-procs-only').Count -eq 0) 'PostgreSQL: prepared statements pass, and the stored-procedure check does not run'
+        Assert-True ((& $st 'sql.migrations') -contains 'PASS') 'PostgreSQL: IF NOT EXISTS and CREATE OR REPLACE make migrations safe to run twice'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/bad.php'), @'
+<?php
+$r = $db->query("SELECT * FROM accounts WHERE name = '$name'");
+$q = $db->prepare('SELECT * FROM accounts WHERE id = ' . $id);
+'@)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' })
+        Assert-True ($hit.status -contains 'FAIL' -and $hit[0].file -match 'bad\.php:2' -and $hit[0].file -match 'bad\.php:3' -and $hit[0].file -notmatch 'good\.php') 'PostgreSQL: SQL built from a variable fails sql.php-prepared'
+        [IO.File]::WriteAllText($ojPath, $ojText)
+        Remove-Item -LiteralPath (Join-Path $proj 'api'), (Join-Path $proj 'migrations') -Recurse -Force
+
         # update-from-base: a base change arrives on a branch; a base file edited here conflicts and changes nothing.
         [IO.File]::WriteAllText((Join-Path $baseRepo 'NEW-IN-BASE.md'), 'new')
         git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m 'base change'

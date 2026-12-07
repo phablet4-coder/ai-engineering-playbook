@@ -32,6 +32,8 @@ $OrgDef = $null
 $orgJson = Join-Path $OrgDir 'org.json'
 # PLAYBOOK_IGNORE_ORG=1 (the test suites) checks as the base playbook would, with the example organizations.
 if ($env:PLAYBOOK_IGNORE_ORG -ne '1' -and (Test-Path -LiteralPath $orgJson)) { $OrgDef = [IO.File]::ReadAllText($orgJson) | ConvertFrom-Json }
+# The organization's database: sqlserver (the default: stored procedures only) or postgresql (prepared statements).
+$Postgres = [bool]($OrgDef -and "$($OrgDef.database)" -eq 'postgresql')
 
 function Add-Check {
     param([string]$Id, [string]$Status, [string]$Message, [string]$File = '')
@@ -773,7 +775,28 @@ function Remove-SqlNoise([string]$Text) {
         })
 }
 
-if ($PhpFiles.Count -gt 0) {
+if ($PhpFiles.Count -gt 0 -and $Postgres) {
+    # PostgreSQL organizations: queries are prepared, with ? or :name parameters. A query must never be built from a
+    # variable: no "$x" or {$x} inside the SQL string, and no . $x joined to it.
+    $sqlStart = '(?i)[''"]\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b'
+    $interpHits = New-Object System.Collections.ArrayList
+    foreach ($f in $PhpFiles) {
+        $lines = Get-Lines $f
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $l = $lines[$i]
+            if ($l -match '^\s*(//|#|\*|/\*)') { continue }
+            $call = $l -match '(?i)->\s*(query|exec|prepare)\s*\(|\bpg_(query|send_query)\s*\('
+            if (-not ($call -or $l -match $sqlStart)) { continue }
+            if ($l -match '(?i)"[^"]*\b(SELECT|INSERT|UPDATE|DELETE|WHERE|SET|VALUES)\b[^"]*(\$[A-Za-z_]|\{\$)' -or
+                ($l -match $sqlStart -and $l -match '[''"]\s*\.\s*\$[A-Za-z_]') -or
+                $l -match '(?i)\bpg_(query|send_query)\s*\(') {
+                [void]$interpHits.Add([pscustomobject]@{ File = $f; Line = $i + 1; Text = $l.Trim() })
+            }
+        }
+    }
+    if ($interpHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'FAIL' 'PHP builds SQL from a variable: use a prepared statement with ? or :name parameters' (Format-Hits $interpHits) }
+    else { Add-Check 'sql.php-prepared' 'PASS' "No SQL built from variables ($($PhpFiles.Count) PHP files): queries use parameters" }
+} elseif ($PhpFiles.Count -gt 0) {
     $rawHits = New-Object System.Collections.ArrayList
     $tok = '(?<c>//[^\n]*|#(?!\[)[^\n]*|/\*[\s\S]*?\*/)|(?<hd><<<\s*[''"]?(?<id>[A-Za-z_]\w*)[''"]?\r?\n[\s\S]*?\r?\n\s*\k<id>\b)|(?<s>''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")'
     $sqlUpper = '(?-i)\bSELECT\s+[\s\S]+?\s+FROM\s+[\w\[]|\bINSERT\s+INTO\b|\bUPDATE\s+[\w.\[\]]+\s+SET\b|\bDELETE\s+FROM\b|\bMERGE\s+(INTO\s+)?[\w.\[\]]+[\s\S]*?\bUSING\b|\bTRUNCATE\s+TABLE\b'
@@ -812,10 +835,10 @@ if ($SqlFiles.Count -eq 0) {
             $ctxStart = [Math]::Max(0, $i - 3)
             $ctx = ($lines[$ctxStart..$i]) -join ' '
             if ($l -match '(?i)\bCREATE\s+TABLE\s+(?!#)') {
-                if ($ctx -notmatch '(?i)IF\s+OBJECT_ID\s*\([^)]*\)\s+IS\s+NULL|IF\s+NOT\s+EXISTS') { [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = 'CREATE TABLE without IF OBJECT_ID ... IS NULL' }) }
+                if ($ctx -notmatch '(?i)IF\s+OBJECT_ID\s*\([^)]*\)\s+IS\s+NULL|IF\s+NOT\s+EXISTS') { [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = $(if ($Postgres) { 'CREATE TABLE without IF NOT EXISTS' } else { 'CREATE TABLE without IF OBJECT_ID ... IS NULL' }) }) }
             }
             if ($l -match '(?i)\bCREATE\s+(PROC|PROCEDURE|FUNCTION|VIEW|TRIGGER)\b') {
-                [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = 'CREATE without OR ALTER' })
+                [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = $(if ($Postgres) { 'CREATE without OR REPLACE' } else { 'CREATE without OR ALTER' }) })
             }
             # Column adds need a guard somewhere earlier in the same batch (since the last GO). Constraint adds are
             # usually guarded by an existence check on the constraint, so they are not judged here.
@@ -827,8 +850,8 @@ if ($SqlFiles.Count -eq 0) {
             }
         }
     }
-    if ($migFail.Count -gt 0) { Add-Check 'sql.migrations' 'FAIL' "Migrations must run twice safely: $($migFail[0].Why) (IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures)" (Format-Hits $migFail) }
-    elseif ($migWarn.Count -gt 0) { Add-Check 'sql.migrations' 'WARN' 'ALTER TABLE ... ADD without an IF COL_LENGTH(...) IS NULL guard: may fail on a second run' (Format-Hits $migWarn) }
+    if ($migFail.Count -gt 0) { Add-Check 'sql.migrations' 'FAIL' "Migrations must run twice safely: $($migFail[0].Why) $(if ($Postgres) { '(IF NOT EXISTS for tables, CREATE OR REPLACE for functions and views)' } else { '(IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures)' })" (Format-Hits $migFail) }
+    elseif ($migWarn.Count -gt 0) { Add-Check 'sql.migrations' 'WARN' $(if ($Postgres) { 'ALTER TABLE ... ADD without IF NOT EXISTS: may fail on a second run' } else { 'ALTER TABLE ... ADD without an IF COL_LENGTH(...) IS NULL guard: may fail on a second run' }) (Format-Hits $migWarn) }
     else { Add-Check 'sql.migrations' 'PASS' "Migrations are idempotent ($($MigSql.Count) files)" }
 
     $rollback = @($TestSql | Where-Object { (Get-Text $_) -match '(?i)\bROLLBACK\b' })
@@ -836,7 +859,7 @@ if ($SqlFiles.Count -eq 0) {
     elseif ($TestSql.Count -gt 0) { Add-Check 'sql.tests' 'FAIL' 'Test SQL file never rolls back: run tests in a transaction and ROLLBACK' (Format-FileList $TestSql) }
     else { Add-Check 'sql.tests' 'FAIL' 'No SQL test file (name containing "test") that runs in a transaction and rolls back' }
 
-    $purgeProc = @($MigSql | Where-Object { (Get-Text $_) -match '(?i)CREATE\s+(OR\s+ALTER\s+)?PROC(EDURE)?\s+[\w.\[\]]*purge' })
+    $purgeProc = @($MigSql | Where-Object { (Get-Text $_) -match '(?i)CREATE\s+(OR\s+(ALTER|REPLACE)\s+)?(PROC(EDURE)?|FUNCTION)\s+[\w.\[\]]*purge' })
     $purgeSched = @($ProjFiles | Where-Object { ((Get-Ext $_) -eq '.timer' -or (Get-Name $_) -match '(?i)cron') -and ((Get-Name $_) -match '(?i)purge' -or (Get-Text $_) -match '(?i)purge') })
     if ($purgeProc.Count -gt 0 -and $purgeSched.Count -gt 0) { Add-Check 'sql.purge' 'PASS' "Purge procedure and schedule present ($(Format-FileList (@($purgeProc) + @($purgeSched))))" }
     elseif ($purgeProc.Count -gt 0) { Add-Check 'sql.purge' 'WARN' 'Purge procedure found but no schedule (systemd .timer or cron file) in the repo' ($purgeProc[0]) }
@@ -990,7 +1013,10 @@ if ($OrgDef -and $Org -eq $OrgDef.id -and (Test-Path -LiteralPath $orgChecks)) {
 
 Add-Check 'manual.review' 'SKIP' 'By hand: a second tool reviewed the change, and the diff was scanned for secrets and real device names'
 Add-Check 'manual.test-first' 'SKIP' 'By hand: the change went to the test site or the first Intune ring first'
-if ($SqlFiles.Count -gt 0) { Add-Check 'manual.sql-logins' 'SKIP' 'By hand: run the SQL test file on the test database (each login can run only its own procedures)' }
+if ($SqlFiles.Count -gt 0) {
+    $loginRule = if ($Postgres) { 'each database role has only the grants it needs' } else { 'each login can run only its own procedures' }
+    Add-Check 'manual.sql-logins' 'SKIP' "By hand: run the SQL test file on the test database ($loginRule)"
+}
 if ($HasWeb) { Add-Check 'manual.hosts' 'SKIP' 'By hand: run scripts/check-host.sh on each server (OS, SELinux/AppArmor, nginx -t, PHP, TLS, secrets modes, purge timer)' }
 if ($HasDesktop) { Add-Check 'manual.intune' 'SKIP' 'By hand: installers signed with a timestamp; the release goes to the first Intune ring first' }
 if ($Org -eq 'orga' -and $HasWeb) { Add-Check 'manual.backups' 'SKIP' 'By hand: nightly database backup, a restore test this month, Uptime Kuma alerts for every public name' }

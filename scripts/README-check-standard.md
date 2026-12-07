@@ -73,8 +73,9 @@ Run these commands in `pwsh`. If you use bash or zsh, or if PowerShell refuses t
 | `assets.no-cdn` | A served HTML, PHP, TS(X), JS or CSS file contains `cdn.jsdelivr.net`, `unpkg.com`, `cdnjs.cloudflare.com` or a `tabler.io` URL | All |
 | `colours.primary` | A `theme-primary` value in code, config or SQL is a removed colour (azure, orange, yellow, lime, green, teal, cyan) | All |
 | `fonts.students` | The project refers to `fonts.googleapis.com` or `fonts.gstatic.com`, and students use the app | Org A |
-| `sql.php-procs-only` | A PHP string builds `SELECT ... FROM`, `INSERT INTO`, `UPDATE ... SET`, `DELETE FROM`, `MERGE ... USING` or `TRUNCATE TABLE` | Projects with PHP |
-| `sql.migrations` | A migration has `CREATE TABLE` without `IF OBJECT_ID ... IS NULL` (or `IF NOT EXISTS`), or `CREATE PROCEDURE/FUNCTION/VIEW/TRIGGER` without `OR ALTER` (WARN for an unguarded `ALTER TABLE ... ADD`) | Projects with SQL |
+| `sql.php-procs-only` | A PHP string builds `SELECT ... FROM`, `INSERT INTO`, `UPDATE ... SET`, `DELETE FROM`, `MERGE ... USING` or `TRUNCATE TABLE` | Projects with PHP, in a SQL Server organization |
+| `sql.php-prepared` | A PHP line builds SQL from a variable (`"... WHERE id = $id"` or `'SELECT ...' . $x`), or calls `pg_query`. `$1` parameters are correct | Projects with PHP, in a PostgreSQL organization (`"database": "postgresql"` in `org.json`) |
+| `sql.migrations` | A migration has `CREATE TABLE` without `IF OBJECT_ID ... IS NULL` (or `IF NOT EXISTS`), or `CREATE PROCEDURE/FUNCTION/VIEW/TRIGGER` without `OR ALTER` (PostgreSQL: `OR REPLACE`) (WARN for an unguarded `ALTER TABLE ... ADD`) | Projects with SQL |
 | `sql.tests` | No `.sql` file has "test" in its name and contains `ROLLBACK` | Projects with SQL |
 | `sql.purge` | (WARN only) No purge procedure, or no `.timer` or cron file that schedules it | Projects with SQL |
 | `php.version` | The profile, a Dockerfile, a compose file, `composer.json`, or a deploy script or config (`php8.x-fpm`, `/etc/php/8.x/`, `PHPV=8.x`) names a PHP version. That version is below the minimum, or more than two minors behind the newest release (WARN if an exception decision mentions PHP) | Projects naming PHP |
