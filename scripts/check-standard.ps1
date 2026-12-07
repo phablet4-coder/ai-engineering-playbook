@@ -896,7 +896,9 @@ foreach ($f in $phpFileSet) {
     }
 }
 if ($phpSources.Count -eq 0) {
-    if ($HasWeb) { Add-Check 'php.version' 'WARN' 'Web app, but no PHP version is named in the profile, a Dockerfile, compose file or deploy file' $ProfileRel }
+    # A web app in another language (Python, Node) says "None" in the profile and has no PHP files.
+    if ($profPhp -match '^(?i)\s*(none|n/?a|no php)\b' -and $PhpFiles.Count -eq 0) { Add-Check 'php.version' 'SKIP' 'No PHP in this project (the profile says None)' }
+    elseif ($HasWeb) { Add-Check 'php.version' 'WARN' 'Web app, but no PHP version is named in the profile, a Dockerfile, compose file or deploy file' $ProfileRel }
     else { Add-Check 'php.version' 'SKIP' 'No PHP in this project' }
 } else {
     $phpExc = $false

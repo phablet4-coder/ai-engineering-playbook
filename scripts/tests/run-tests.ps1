@@ -213,6 +213,21 @@ try {
     $r = Invoke-CheckJson $d
     Assert-True ((Get-Status $r 'profile.org') -contains 'FAIL') 'an unknown owner still FAILs'
 
+    # A web app in Python: the profile says PHP version None, and there is no PHP file.
+    $py = Join-Path ([IO.Path]::GetTempPath()) ('playbook-test-py' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory((Join-Path $py '.ai/decisions')); [void]$script:Temps.Add($py)
+    [void][IO.Directory]::CreateDirectory((Join-Path $py 'app'))
+    [IO.File]::WriteAllText((Join-Path $py 'app/main.py'), "def main():`n    return 1`n")
+    $pyPf = Join-Path $py '.ai/decisions/project-profile.md'
+    $rows = (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|.*$', '| Owning organization | Personal | |' | Where-Object { $_ -notmatch '^\| PHP version \|' }
+    @($rows) + '| PHP version | None | Python |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    $p = @(Get-Line $r 'php.version')
+    Assert-True ($p.Count -eq 1 -and $p[0].status -eq 'SKIP') 'a web app with PHP version None and no PHP file skips php.version'
+    (Get-Content -LiteralPath $pyPf) -replace '^\| PHP version \|.*$', '| PHP version | | |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    Assert-True ((Get-Status $r 'php.version') -contains 'WARN') 'a web app with no PHP version named still WARNs'
+
     Write-Output 'UI kit'
     $d = New-Fixture ''
     $pf = Join-Path $d '.ai/decisions/project-profile.md'
