@@ -592,10 +592,15 @@ $t = $db->prepare('SELECT id FROM accounts WHERE id = $1');
 <?php
 $r = $db->query("SELECT * FROM accounts WHERE name = '$name'");
 $q = $db->prepare('SELECT * FROM accounts WHERE id = ' . $id);
+$n = 'Delete failed: ' . $e->getMessage();
 '@)
         $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
         $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' })
-        Assert-True ($hit.status -contains 'FAIL' -and $hit[0].file -match 'bad\.php:2' -and $hit[0].file -match 'bad\.php:3' -and $hit[0].file -notmatch 'good\.php') 'PostgreSQL: SQL built from a variable fails sql.php-prepared'
+        Assert-True ($hit.status -contains 'WARN' -and $hit.status -notcontains 'FAIL' -and $hit[0].file -match 'bad\.php:2' -and $hit[0].file -match 'bad\.php:3' -and $hit[0].file -notmatch 'bad\.php:4|good\.php') 'PostgreSQL: a variable in SQL is a WARN; message text is not SQL'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/worse.php'), "<?php`n`$db->exec(`"DELETE FROM accounts WHERE id = {`$_GET['id']}`");`n")
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' -and $_.status -eq 'FAIL' })
+        Assert-True ($hit.Count -eq 1 -and $hit[0].file -match 'worse\.php:2') 'PostgreSQL: a request value in SQL fails sql.php-prepared'
         [IO.File]::WriteAllText($ojPath, $ojText)
         Remove-Item -LiteralPath (Join-Path $proj 'api'), (Join-Path $proj 'migrations') -Recurse -Force
 

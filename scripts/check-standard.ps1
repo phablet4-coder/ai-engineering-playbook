@@ -776,26 +776,29 @@ function Remove-SqlNoise([string]$Text) {
 }
 
 if ($PhpFiles.Count -gt 0 -and $Postgres) {
-    # PostgreSQL organizations: queries are prepared, with ? or :name parameters. A query must never be built from a
-    # variable: no "$x" or {$x} inside the SQL string, and no . $x joined to it.
-    $sqlStart = '(?i)[''"]\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b'
-    $interpHits = New-Object System.Collections.ArrayList
+    # PostgreSQL organizations: queries are prepared, with ? or :name parameters. A request value ($_GET, $_POST ...)
+    # put into SQL fails. Any other variable put into SQL (often a table name or a WHERE part from an allow-list) is a
+    # WARN: a person confirms that it can only be a fixed value. $1 parameters are not variables.
+    $sqlShape = '(?i)\bSELECT\b.*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bWITH\s+\w+\s+AS\s*\('
+    $requestVar = '\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\b'
+    $failHits = New-Object System.Collections.ArrayList
+    $warnHits = New-Object System.Collections.ArrayList
     foreach ($f in $PhpFiles) {
         $lines = Get-Lines $f
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $l = $lines[$i]
             if ($l -match '^\s*(//|#|\*|/\*)') { continue }
-            $call = $l -match '(?i)->\s*(query|exec|prepare)\s*\(|\bpg_(query|send_query)\s*\('
-            if (-not ($call -or $l -match $sqlStart)) { continue }
-            if ($l -match '(?i)"[^"]*\b(SELECT|INSERT|UPDATE|DELETE|WHERE|SET|VALUES)\b[^"]*(\$[A-Za-z_]|\{\$)' -or
-                ($l -match $sqlStart -and $l -match '[''"]\s*\.\s*\$[A-Za-z_]') -or
-                $l -match '(?i)\bpg_(query|send_query)\s*\(') {
-                [void]$interpHits.Add([pscustomobject]@{ File = $f; Line = $i + 1; Text = $l.Trim() })
-            }
+            $pgQuery = $l -match '(?i)\bpg_(query|send_query)\s*\('
+            $sqlDq = @([regex]::Matches($l, '"(?:[^"\\]|\\.)*"') | Where-Object { $_.Value -match $sqlShape -and $_.Value -match '\$[A-Za-z_]|\{\$' })
+            $sqlJoin = ($l -match "[`"']\s*\.\s*\$[A-Za-z_]") -and (@([regex]::Matches($l, "'(?:[^'\\]|\\.)*'|`"(?:[^`"\\]|\\.)*`"") | Where-Object { $_.Value -match $sqlShape }).Count -gt 0)
+            if (-not ($pgQuery -or $sqlDq.Count -gt 0 -or $sqlJoin)) { continue }
+            $hit = [pscustomobject]@{ File = $f; Line = $i + 1; Text = $l.Trim() }
+            if ($l -match $requestVar) { [void]$failHits.Add($hit) } else { [void]$warnHits.Add($hit) }
         }
     }
-    if ($interpHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'FAIL' 'PHP builds SQL from a variable: use a prepared statement with ? or :name parameters' (Format-Hits $interpHits) }
-    else { Add-Check 'sql.php-prepared' 'PASS' "No SQL built from variables ($($PhpFiles.Count) PHP files): queries use parameters" }
+    if ($failHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'FAIL' 'PHP puts a request value ($_GET, $_POST ...) into SQL: pass it as a ? or :name parameter' (Format-Hits $failHits) }
+    if ($warnHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'WARN' 'PHP puts a variable into SQL (or calls pg_query): make sure that it can only be a fixed value or an allow-listed name, or use a parameter' (Format-Hits $warnHits) }
+    if ($failHits.Count -eq 0 -and $warnHits.Count -eq 0) { Add-Check 'sql.php-prepared' 'PASS' "No SQL built from variables ($($PhpFiles.Count) PHP files): queries use parameters" }
 } elseif ($PhpFiles.Count -gt 0) {
     $rawHits = New-Object System.Collections.ArrayList
     $tok = '(?<c>//[^\n]*|#(?!\[)[^\n]*|/\*[\s\S]*?\*/)|(?<hd><<<\s*[''"]?(?<id>[A-Za-z_]\w*)[''"]?\r?\n[\s\S]*?\r?\n\s*\k<id>\b)|(?<s>''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")'
