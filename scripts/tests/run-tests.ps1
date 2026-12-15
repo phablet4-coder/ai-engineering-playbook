@@ -213,6 +213,21 @@ try {
     $r = Invoke-CheckJson $d
     Assert-True ((Get-Status $r 'profile.org') -contains 'FAIL') 'an unknown owner still FAILs'
 
+    # A web app in Python: the profile says PHP version None, and there is no PHP file.
+    $py = Join-Path ([IO.Path]::GetTempPath()) ('playbook-test-py' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory((Join-Path $py '.ai/decisions')); [void]$script:Temps.Add($py)
+    [void][IO.Directory]::CreateDirectory((Join-Path $py 'app'))
+    [IO.File]::WriteAllText((Join-Path $py 'app/main.py'), "def main():`n    return 1`n")
+    $pyPf = Join-Path $py '.ai/decisions/project-profile.md'
+    $rows = (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|.*$', '| Owning organization | Personal | |' | Where-Object { $_ -notmatch '^\| PHP version \|' }
+    @($rows) + '| PHP version | None | Python |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    $p = @(Get-Line $r 'php.version')
+    Assert-True ($p.Count -eq 1 -and $p[0].status -eq 'SKIP') 'a web app with PHP version None and no PHP file skips php.version'
+    (Get-Content -LiteralPath $pyPf) -replace '^\| PHP version \|.*$', '| PHP version | | |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    Assert-True ((Get-Status $r 'php.version') -contains 'WARN') 'a web app with no PHP version named still WARNs'
+
     Write-Output 'UI kit'
     $d = New-Fixture ''
     $pf = Join-Path $d '.ai/decisions/project-profile.md'
@@ -567,6 +582,42 @@ try {
         (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Org A |' | Set-Content -LiteralPath $pf
         $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
         Assert-True ((& $st 'profile.org') -contains 'FAIL') 'a profile naming another organization fails profile.org'
+
+        # "database": "postgresql" in org.json: prepared statements in place of stored procedures.
+        (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Acme Schools |' | Set-Content -LiteralPath $pf
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'api'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'migrations'))
+        [IO.File]::WriteAllText((Join-Path $proj 'api/good.php'), @'
+<?php
+$s = $db->prepare("SELECT id FROM accounts WHERE id = ? AND kind = :kind");
+$t = $db->prepare('SELECT id FROM accounts WHERE id = $1');
+'@)
+        [IO.File]::WriteAllText((Join-Path $proj 'migrations/001_init.sql'), "CREATE TABLE IF NOT EXISTS accounts (id int);`nCREATE OR REPLACE FUNCTION purge_accounts() RETURNS void AS `$`$ DELETE FROM accounts `$`$ LANGUAGE sql;`n")
+        $ojPath = Join-Path $orgPb 'org/org.json'
+        $ojText = [IO.File]::ReadAllText($ojPath)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-procs-only') -contains 'FAIL' -and (& $st 'sql.php-prepared').Count -eq 0) 'by default (SQL Server) a prepared query still fails sql.php-procs-only'
+        $pg = $ojText | ConvertFrom-Json
+        $pg | Add-Member -NotePropertyName database -NotePropertyValue 'postgresql'
+        [IO.File]::WriteAllText($ojPath, ($pg | ConvertTo-Json -Depth 10))
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-prepared') -contains 'PASS' -and (& $st 'sql.php-procs-only').Count -eq 0) 'PostgreSQL: prepared statements pass, and the stored-procedure check does not run'
+        Assert-True ((& $st 'sql.migrations') -contains 'PASS') 'PostgreSQL: IF NOT EXISTS and CREATE OR REPLACE make migrations safe to run twice'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/bad.php'), @'
+<?php
+$r = $db->query("SELECT * FROM accounts WHERE name = '$name'");
+$q = $db->prepare('SELECT * FROM accounts WHERE id = ' . $id);
+$n = 'Delete failed: ' . $e->getMessage();
+'@)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' })
+        Assert-True ($hit.status -contains 'WARN' -and $hit.status -notcontains 'FAIL' -and $hit[0].file -match 'bad\.php:2' -and $hit[0].file -match 'bad\.php:3' -and $hit[0].file -notmatch 'bad\.php:4|good\.php') 'PostgreSQL: a variable in SQL is a WARN; message text is not SQL'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/worse.php'), "<?php`n`$db->exec(`"DELETE FROM accounts WHERE id = {`$_GET['id']}`");`n")
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' -and $_.status -eq 'FAIL' })
+        Assert-True ($hit.Count -eq 1 -and $hit[0].file -match 'worse\.php:2') 'PostgreSQL: a request value in SQL fails sql.php-prepared'
+        [IO.File]::WriteAllText($ojPath, $ojText)
+        Remove-Item -LiteralPath (Join-Path $proj 'api'), (Join-Path $proj 'migrations') -Recurse -Force
 
         # update-from-base: a base change arrives on a branch; a base file edited here conflicts and changes nothing.
         [IO.File]::WriteAllText((Join-Path $baseRepo 'NEW-IN-BASE.md'), 'new')
