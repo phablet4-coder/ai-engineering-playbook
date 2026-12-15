@@ -1,6 +1,6 @@
 # My Org
 
-What makes My Org different: who the users are, where the apps run, and the rules only My Org has.
+This file tells how My Org is different: who the users are, where the apps run, and the rules that only My Org has.
 
 ## Defaults
 

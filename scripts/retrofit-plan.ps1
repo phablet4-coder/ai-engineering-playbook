@@ -72,6 +72,7 @@ $Map = @{
     'colours.primary'       = @(6, 'standards/ui-appearance.md, "Approved primary colours"', 'Offer only the approved primary colours')
     'fonts.students'        = @(2, 'standards/org-a.md, "Org A-only rules"', 'Serve fonts from the app or our own server')
     'sql.php-procs-only'    = @(5, 'standards/server-baseline.md, "SQL Server"', 'Move each raw query into a stored procedure and call it with EXEC')
+    'sql.php-prepared'      = @(1, 'stacks/php-api.md, "Database"', 'Use a prepared statement with ? or :name parameters for each query that is built from a variable')
     'sql.migrations'        = @(5, 'standards/server-baseline.md, "SQL Server"', 'Make migrations safe to run twice: IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures')
     'sql.tests'             = @(5, 'standards/server-baseline.md, "SQL Server"', 'Add a SQL test file that runs in a transaction and always rolls back')
     'sql.purge'             = @(2, 'standards/server-baseline.md, "SQL Server"', 'Add a purge procedure for each data type and a schedule (systemd timer or cron) that runs it')

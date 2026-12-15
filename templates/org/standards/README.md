@@ -1,14 +1,14 @@
 # My Org standard
 
-The standard every My Org app follows. It sits on top of the core rules (`core/RULES.md`) and the generic stack files,
-and wins where they differ. New projects follow it from the start; existing projects move onto it through
-`checklists/retrofit.md`.
+This is the standard that each My Org app follows. It is a layer above the core rules (`core/RULES.md`) and the generic
+stack files. If this standard and those files are different, this standard has priority. New projects follow it from
+the start. Existing projects change to it through `checklists/retrofit.md`.
 
 ## The decision tree
 
-Answer these in order at the start of every project. `/new-project` asks them and writes the answers to
-`.ai/decisions/project-profile.md` (template: `templates/project-profile.md`). Keep each step's table layout: the MCP
-server reads these tables.
+Answer these questions in this order at the start of each project. `/new-project` asks them and writes the answers to
+`.ai/decisions/project-profile.md` (template: `templates/project-profile.md`). Keep the table layout of each step. The
+MCP server reads these tables.
 
 ### 1. Which organization owns it?
 
@@ -16,7 +16,7 @@ server reads these tables.
 |---|---|---|
 | My Org | Web | [`org.md`](org.md) |
 
-Any other shape needs a written exception (see "Exceptions" below).
+Any other shape must have a written exception (see "Exceptions" below).
 
 ### 2. What shape is the app?
 
@@ -26,7 +26,7 @@ Any other shape needs a written exception (see "Exceptions" below).
 
 ### 3. Does it need sign-in, and through what?
 
-An app is **protected** if people must sign in to use it, and **public** if they don't.
+An app is **protected** if people must sign in to use it, and **public** if they do not sign in.
 
 | Organization | Protected apps sign in through | Read |
 |---|---|---|
@@ -40,14 +40,14 @@ An app is **protected** if people must sign in to use it, and **public** if they
 
 ### 5. Servers
 
-REPLACE: the server baseline (OS, web server, database, secrets) and the file that holds it.
+REPLACE: the server baseline (OS, web server, database, secrets) and the file that has it.
 
 ## Exceptions
 
-A departure from any rule here needs a written decision in the project's `.ai/decisions/` folder, approved by the owner
-before any code is written (`templates/exception.md`).
+To depart from a rule here, you must have a written decision in the `.ai/decisions/` folder of the project. The owner
+must approve the decision before anyone writes code (`templates/exception.md`).
 
 ## Quarterly version review
 
-Every quarter, check each pinned version in [`versions.json`](versions.json) against what is current, decide what moves,
-and update the file and its `reviewed` date.
+Each quarter, compare each pinned version in [`versions.json`](versions.json) with the current version. Decide which
+versions change. Then update the file and its `reviewed` date.
