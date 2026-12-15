@@ -29,6 +29,51 @@ const SHAPE_FILES = {
   'web-and-desktop': ['shape-web-desktop.md', 'shape-desktop.md', 'shape-web.md'],
 };
 
+// ---------- an organization playbook (org/org.json) ----------
+
+const ctxCache = new Map();
+
+/**
+ * Which organizations this playbook serves, and where its standards are. The base playbook serves the example
+ * organizations (Org A, Org B) and Personal from standards/. An organization playbook has org/org.json and serves that
+ * one organization from org/standards/ (org/README.md).
+ */
+export function orgContext(root) {
+  if (ctxCache.has(root)) return ctxCache.get(root);
+  const file = path.join(root, 'org', 'org.json');
+  let ctx = {
+    single: null,
+    owners: OWNERS,
+    names: ORG_NAMES,
+    files: ORG_FILES,
+    stdDir: path.join(root, 'standards'),
+    templateFile: path.join(root, 'templates', 'project-profile.md'),
+  };
+  // PLAYBOOK_IGNORE_ORG=1 (the test suites) reads the playbook as the base, with the example organizations.
+  if (process.env.PLAYBOOK_IGNORE_ORG !== '1' && fs.existsSync(file)) {
+    let j;
+    try {
+      j = JSON.parse(readText(file));
+    } catch {
+      throw new UserError('org/org.json is not valid JSON. Fix the file in the playbook.');
+    }
+    if (!j.id || !j.name) throw new UserError('org/org.json needs an "id" and a "name".');
+    const toMcp = (x) => (x === 'webdesktop' ? 'web-and-desktop' : x);
+    const shapes = (j.shapes || []).map(toMcp);
+    const tpl = path.join(root, 'org', 'templates', 'project-profile.md');
+    ctx = {
+      single: { ...j, shapes, defaultShape: toMcp(j.defaultShape) || shapes[0] || 'web' },
+      owners: [j.id],
+      names: { [j.id]: j.name },
+      files: { [j.id]: j.standardFile || 'org.md' },
+      stdDir: path.join(root, 'org', 'standards'),
+      templateFile: fs.existsSync(tpl) ? tpl : ctx.templateFile,
+    };
+  }
+  ctxCache.set(root, ctx);
+  return ctx;
+}
+
 // ---------- locating the playbook ----------
 
 /**
@@ -77,7 +122,7 @@ function readText(file) {
 /** The standard files (standards/*.md), sorted, README first. */
 export function listStandardFiles(root) {
   const names = fs
-    .readdirSync(path.join(root, 'standards'), { withFileTypes: true })
+    .readdirSync(orgContext(root).stdDir, { withFileTypes: true })
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
     .map((d) => d.name);
   names.sort((a, b) => (a === 'README.md' ? -1 : b === 'README.md' ? 1 : a.localeCompare(b)));
@@ -103,11 +148,11 @@ export function resolveStandardName(root, name) {
 
 export function readStandard(root, name) {
   const file = resolveStandardName(root, name);
-  return { file, text: readText(path.join(root, 'standards', file)) };
+  return { file, text: readText(path.join(orgContext(root).stdDir, file)) };
 }
 
 export function readVersions(root) {
-  const file = path.join(root, 'standards', 'versions.json');
+  const file = path.join(orgContext(root).stdDir, 'versions.json');
   if (!fs.existsSync(file)) throw new UserError('standards/versions.json is missing from the playbook.');
   const text = readText(file);
   let json;
@@ -120,7 +165,7 @@ export function readVersions(root) {
 }
 
 export function readProfileTemplate(root) {
-  const file = path.join(root, 'templates', 'project-profile.md');
+  const file = orgContext(root).templateFile;
   if (!fs.existsSync(file)) throw new UserError('templates/project-profile.md is missing from the playbook.');
   return readText(file);
 }
@@ -250,7 +295,7 @@ export function listStandards(root, env = process.env) {
     standards: listStandardFiles(root).map((file) => ({
       file: `standards/${file}`,
       name: file.replace(/\.md$/i, ''),
-      summary: summarize(readText(path.join(root, 'standards', file))),
+      summary: summarize(readText(path.join(orgContext(root).stdDir, file))),
     })),
     alsoAvailable: {
       'standards/versions.json': 'Pinned versions and fixed lists (tool get_versions)',
@@ -343,7 +388,8 @@ export function findRule(root, { query, org, shape, limit = 5 } = {}) {
   const q = String(query ?? '').trim();
   const base = [...new Set(tokenize(q))];
   if (!base.length) throw new UserError('Give a question or some keywords to search for, for example "PHP version".');
-  if (org && !OWNERS.includes(org)) throw new UserError(`Owner must be one of: ${OWNERS.join(', ')}.`);
+  const ctx = orgContext(root);
+  if (org && !ctx.owners.includes(org)) throw new UserError(`Owner must be one of: ${ctx.owners.join(', ')}.`);
   if (shape && !SHAPES.includes(shape)) throw new UserError(`Shape must be one of: ${SHAPES.join(', ')}.`);
   const max = Math.min(Math.max(Number(limit) || 5, 1), 20);
   const phrase = q.toLowerCase().replace(/[?!.]+$/, '').trim();
@@ -352,10 +398,10 @@ export function findRule(root, { query, org, shape, limit = 5 } = {}) {
   for (const file of listStandardFiles(root)) {
     if (file === 'example-stack.md') continue; // a "moved" pointer, not rules
     if (shapeExcluded(file, shape)) continue;
-    const sections = parseSections(readText(path.join(root, 'standards', file)));
+    const sections = parseSections(readText(path.join(ctx.stdDir, file)));
     const titles = Object.fromEntries(sections.filter((s) => s.level === 1).map((s) => [s.heading, true]));
     for (const s of sections) {
-      const orgs = sectionOrgs(file, s.trail, s.heading);
+      const orgs = ctx.single ? [] : sectionOrgs(file, s.trail, s.heading);
       if (org && orgs.length && !orgs.includes(org)) continue;
       const head = [...s.trail.filter((t) => !titles[t] || s.level > 1), s.heading].join(' ').toLowerCase();
       const body = s.ownBody.toLowerCase();
@@ -384,7 +430,7 @@ export function findRule(root, { query, org, shape, limit = 5 } = {}) {
         heading: s.heading,
         trail: s.trail,
         cite: `standards/${file}#${slugify(s.heading)}`,
-        appliesTo: orgs.length ? orgs.map((o) => ORG_NAMES[o]) : ['Org A', 'Org B'],
+        appliesTo: ctx.single ? [ctx.single.name] : orgs.length ? orgs.map((o) => ORG_NAMES[o]) : ['Org A', 'Org B'],
         score: Math.round(score * 10) / 10,
         matched: `${distinct} of ${base.length} words`,
         text: s.ownBody.length > 2000 ? s.ownBody.slice(0, 1997) + '...' : s.ownBody,
@@ -392,14 +438,14 @@ export function findRule(root, { query, org, shape, limit = 5 } = {}) {
     }
   }
   results.sort((a, b) => b.score - a.score);
-  return { query: q, words: base, org: org || null, shape: shape || null, matches: results.slice(0, max) };
+  return { query: q, words: base, org: org || null, orgName: org ? ctx.names[org] : null, shape: shape || null, matches: results.slice(0, max) };
 }
 
 export function formatFindRule(r) {
   if (!r.matches.length) {
     return `No section of the standard matched "${r.query}". Try other words, or list_standards and read_standard.`;
   }
-  const filters = [r.org && `organization ${ORG_NAMES[r.org]}`, r.shape && `shape ${SHAPE_NAMES[r.shape]}`].filter(Boolean);
+  const filters = [r.org && `organization ${r.orgName || ORG_NAMES[r.org]}`, r.shape && `shape ${SHAPE_NAMES[r.shape]}`].filter(Boolean);
   const out = [
     `Sections of the standard matching "${r.query}"${filters.length ? ` (${filters.join(', ')})` : ''}, best first.`,
     'Cite the file and heading. The standard files are the source of truth.',
@@ -433,14 +479,16 @@ function rowObject(row) {
   return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, cleanCell(v)]));
 }
 
-export function needsShapeException(org, shape) {
+export function needsShapeException(org, shape, ctx = null) {
+  if (ctx?.single && org === ctx.single.id) return !ctx.single.shapes.includes(shape);
   if (org === 'orga') return shape === 'web';
   if (org === 'orgb') return shape === 'desktop' || shape === 'web-and-desktop';
   return false;
 }
 
-function validateDecisionInput({ org, shape, isProtected, users }) {
-  if (!OWNERS.includes(org)) throw new UserError(`Owner must be one of: ${OWNERS.join(', ')}.`);
+function validateDecisionInput({ org, shape, isProtected, users }, ctx = null) {
+  const owners = ctx ? ctx.owners : OWNERS;
+  if (!owners.includes(org)) throw new UserError(`Owner must be one of: ${owners.join(', ')}.`);
   if (shape != null && !SHAPES.includes(shape)) throw new UserError(`Shape must be one of: ${SHAPES.join(', ')}.`);
   if (isProtected != null && typeof isProtected !== 'boolean') throw new UserError('"protected" must be true or false.');
   const u = users == null ? null : Array.isArray(users) ? users : [users];
@@ -451,10 +499,12 @@ function validateDecisionInput({ org, shape, isProtected, users }) {
 /** The decision-tree answers from standards/README.md for one project, plus the files that apply. */
 export function getDecisionPath(root, input) {
   const { org } = input;
-  const users = validateDecisionInput(input);
+  const ctx = orgContext(root);
+  const users = validateDecisionInput(input, ctx);
   if (org === 'personal') return personalDecisionPath(input, users);
+  const NAMES = ctx.names;
   const isProtected = input.isProtected ?? null;
-  const readme = readText(path.join(root, 'standards', 'README.md'));
+  const readme = readText(path.join(ctx.stdDir, 'README.md'));
   const sections = parseSections(readme);
   const changed = (n) =>
     new UserError(
@@ -464,11 +514,11 @@ export function getDecisionPath(root, input) {
   // 1. Organization
   const s1 = decisionSection(sections, 1);
   if (!s1) throw changed(1);
-  const orgRow = parseTable(s1.ownBody).find((r) => new RegExp(ORG_NAMES[org].split(' ')[0], 'i').test(Object.values(r)[0]));
+  const orgRow = parseTable(s1.ownBody).find((r) => new RegExp(escapeRe(ctx.single ? NAMES[org] : NAMES[org].split(' ')[0]), 'i').test(Object.values(r)[0]));
   if (!orgRow) throw changed(1);
   const orgAnswer = rowObject(orgRow);
   const defaultShapeText = (orgAnswer['Default app shape'] || '').toLowerCase();
-  const defaultShape = /desktop/.test(defaultShapeText) ? 'desktop' : /web/.test(defaultShapeText) ? 'web' : null;
+  const defaultShape = ctx.single ? ctx.single.defaultShape : /desktop/.test(defaultShapeText) ? 'desktop' : /web/.test(defaultShapeText) ? 'web' : null;
   const exceptionRule = s1.ownBody
     .split('\n')
     .find((l) => /exception/i.test(l) && !l.startsWith('|'))
@@ -480,13 +530,14 @@ export function getDecisionPath(root, input) {
   const s2 = decisionSection(sections, 2);
   if (!s2) throw changed(2);
   const shapeRow = parseTable(s2.ownBody).find((r) => SHAPE_ROW_PATTERNS[shape]?.test(cleanCell(Object.values(r)[0])));
-  if (!shapeRow) throw changed(2);
-  const exception = needsShapeException(org, shape);
+  // An organization playbook lists only its own shapes; any other shape is an exception, not a broken table.
+  if (!shapeRow && !ctx.single) throw changed(2);
+  const exception = needsShapeException(org, shape, ctx);
 
   // 3. Sign-in
   const s3 = decisionSection(sections, 3);
   if (!s3) throw changed(3);
-  const signRow = parseTable(s3.ownBody).find((r) => new RegExp(`^${ORG_NAMES[org]}$`, 'i').test(Object.values(r)[0]));
+  const signRow = parseTable(s3.ownBody).find((r) => new RegExp(`^${escapeRe(NAMES[org])}$`, 'i').test(Object.values(r)[0]));
   if (!signRow) throw changed(3);
   const signIn = {
     protected: isProtected,
@@ -529,9 +580,10 @@ export function getDecisionPath(root, input) {
   if (org === 'orgb' && isProtected !== false) {
     notes.push('Protected Org B apps deny restricted users (usertype restricted_user) and give admins full access (standards/identity.md, "Org B").');
   }
+  if (ctx.single && Array.isArray(ctx.single.notes)) notes.push(...ctx.single.notes);
   if (exception) {
     notes.push(
-      `${SHAPE_NAMES[shape]} is not a default shape for ${ORG_NAMES[org]}: it needs a written exception decision in .ai/decisions/, approved by the owner before any code (standards/README.md, "Exceptions").`,
+      `${SHAPE_NAMES[shape]} is not a default shape for ${NAMES[org]}: it needs a written exception decision in .ai/decisions/, approved by the owner before any code (standards/README.md, "Exceptions").`,
     );
   }
 
@@ -539,7 +591,7 @@ export function getDecisionPath(root, input) {
   const shapeFiles = SHAPE_FILES[shape].map((f) => `standards/${f}`);
   const files = [
     { file: 'standards/README.md', why: 'The decision tree, rules for every project, overrides, new-project checklist, exceptions' },
-    { file: `standards/${ORG_FILES[org]}`, why: `${ORG_NAMES[org]} defaults and organization-only rules` },
+    { file: `standards/${ctx.files[org]}`, why: `${NAMES[org]} defaults and organization-only rules` },
     ...shapeFiles.map((f) => ({ file: f, why: 'Shape: stack, layout and rules' })),
   ];
   if (!shapeFiles.includes('standards/shape-web-desktop.md')) {
@@ -555,13 +607,17 @@ export function getDecisionPath(root, input) {
   files.push({ file: 'templates/project-profile.md', why: 'Fill in as .ai/decisions/project-profile.md' });
   files.push({ file: 'decisions/tool-roles.md', why: 'Which tool does what' });
 
+  // An organization playbook may not have every example file; list only the standards it has.
+  const present = new Set(listStandardFiles(root));
+  const shown = files.filter((f) => !f.file.startsWith('standards/') || f.file === 'standards/versions.json' || present.has(f.file.slice(10)));
+
   return {
-    organization: { answer: ORG_NAMES[org], fromStandard: orgAnswer },
+    organization: { answer: NAMES[org], fromStandard: orgAnswer },
     shape: {
       answer: SHAPE_NAMES[shape],
       given: Boolean(input.shape),
       default: defaultShape ? SHAPE_NAMES[defaultShape] : null,
-      fromStandard: rowObject(shapeRow),
+      fromStandard: shapeRow ? rowObject(shapeRow) : null,
       needsException: exception,
       exceptionRule: exceptionRule ? cleanCell(exceptionRule) : null,
     },
@@ -570,8 +626,8 @@ export function getDecisionPath(root, input) {
     servers,
     whoUsesIt: users,
     notes,
-    files,
-    chatToolFiles: files.map((f) => f.file),
+    files: shown,
+    chatToolFiles: shown.map((f) => f.file),
     source: 'standards/README.md#the-decision-tree',
   };
 }
@@ -633,7 +689,9 @@ export function getProfileTemplate(root, input = {}) {
     }
     return { prefilled: false, text: template };
   }
-  const users = validateDecisionInput(input);
+  const ctx = orgContext(root);
+  const users = validateDecisionInput(input, ctx);
+  if (ctx.single) return fillProfile(template, orgAnswers(root, ctx, input, users), [`standards/${ctx.files[org]}`, 'standards/versions.json', 'standards/README.md']);
   if (org === 'personal') return fillProfile(template, personalAnswers(root, input, users), ['standards/versions.json']);
   const shape = input.shape || (org === 'orga' ? 'desktop' : 'web');
   const isProtected = input.isProtected ?? null;
@@ -684,6 +742,37 @@ export function getProfileTemplate(root, input = {}) {
   answers['Profile written'] = `${R}: YYYY-MM-DD by ${R}`;
 
   return fillProfile(template, answers, [`standards/${ORG_FILES[org]}`, 'standards/versions.json', 'standards/README.md']);
+}
+
+/**
+ * An organization playbook: the answers the generic rules and versions.json can give, then the organization's own
+ * defaults from org/org.json (profileDefaults, plus profileDefaultsProtected or profileDefaultsPublic). The rest stays
+ * REPLACE.
+ */
+function orgAnswers(root, ctx, input, users) {
+  const R = 'REPLACE';
+  const o = ctx.single;
+  const { json: v } = readVersions(root);
+  const shape = input.shape || o.defaultShape;
+  const isProtected = input.isProtected ?? null;
+  const hasWeb = shape !== 'desktop';
+  const os = v.serverOs?.[o.id];
+  const php = v.php ? `${R} (${v.php.minimum} or later; newest release in versions.json: ${v.php.newestRelease})` : R;
+  const exception = needsShapeException(o.id, shape, ctx);
+  const answers = {
+    'Project name': R,
+    'What it does (one sentence)': R,
+    'Owning organization': o.name,
+    'App shape': SHAPE_NAMES[shape] + (exception ? ` (exception: ${R} with a link to the approved decision)` : ''),
+    'Who uses it': users ? users.map((u) => u[0].toUpperCase() + u.slice(1)).join(', ') : R,
+    'Protected or public': isProtected == null ? R : isProtected ? 'Protected' : 'Public',
+    'Server OS': os ? `${os.name} ${os.version}` : R,
+    'PHP version': hasWeb ? php : `${php} or n/a if there is no server side`,
+    Exceptions: exception ? R : 'None',
+    'Profile written': `${R}: YYYY-MM-DD by ${R}`,
+  };
+  const extra = isProtected === true ? o.profileDefaultsProtected : isProtected === false ? o.profileDefaultsPublic : null;
+  return { ...answers, ...(o.profileDefaults || {}), ...(extra || {}) };
 }
 
 /** A personal project: only what the core rules and versions.json can answer; the rest stays REPLACE. */

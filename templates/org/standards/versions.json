@@ -1,0 +1,63 @@
+{
+  "about": "My Org pinned versions, read by scripts/check-standard.ps1 and scripts/check-host.sh in place of standards/versions.json. Update it at every quarterly version review and change reviewed.",
+  "schema": 1,
+  "reviewed": "2026-11-22",
+  "reviewedBy": "REPLACE",
+  "php": {
+    "minimum": "8.4",
+    "newestRelease": "8.5",
+    "newestReleaseNote": "CONFIRM AT EVERY QUARTERLY REVIEW. 8.5 (8.5.0, released 2025-11-20) is the newest release this file's author could confirm. PHP ships a new minor each November, so 8.6 or 9.0 may already be out: check php.net/releases and update newestRelease.",
+    "maxMinorsBehindNewest": 2
+  },
+  "desktop": {
+    "tauri": "2",
+    "rustEdition": "2021",
+    "rustStable": "1.100",
+    "react": "19",
+    "typescript": "5.7",
+    "vite": "6",
+    "prettier": "3.3.3",
+    "prettierPrintWidth": 120,
+    "node": "26",
+    "lucideReact": "0.468"
+  },
+  "sqlServer": "2025",
+  "odbcDriver": "18",
+  "tabler": {
+    "version": "1.7",
+    "fork": "tabler/tabler",
+    "forkCommit": ""
+  },
+  "serverOs": {
+    "myorg": {
+      "name": "Ubuntu",
+      "id": "ubuntu",
+      "version": "24.04",
+      "mac": "AppArmor"
+    }
+  },
+  "approvedPrimaryColours": [
+    "blue",
+    "indigo",
+    "purple",
+    "red",
+    "pink",
+    "inverted"
+  ],
+  "removedPrimaryColours": [
+    "azure",
+    "orange",
+    "yellow",
+    "lime",
+    "green",
+    "teal",
+    "cyan"
+  ],
+  "tauriDefaultPermissions": [
+    "core:default",
+    "opener:default"
+  ],
+  "thumbprintAllowList": [
+    "0000000000000000000000000000000000000000"
+  ]
+}

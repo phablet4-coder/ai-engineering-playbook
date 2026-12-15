@@ -7,6 +7,8 @@
 # Exit code 0 only when nothing FAILs. -Template turns the project profile's REPLACE rows into warnings (for the
 # template repositories). -Json prints one JSON object instead (for the playbook MCP server and retrofit-plan.ps1).
 # Pinned versions and fixed lists come from standards/versions.json (updated at the quarterly review).
+# In an organization playbook (one with org/org.json) the profile must name that organization, its standards and
+# versions.json come from org/standards/, and org/checks.ps1 adds its own checks. See org/README.md.
 # How to add a check: scripts/README-check-standard.md.
 # Runs in PowerShell 7 (pwsh) on Windows, macOS and Linux, and in Windows PowerShell 5.1. Run it from any folder.
 param(
@@ -24,6 +26,14 @@ $Playbook = Split-Path -Parent $PSScriptRoot
 $script:Results = New-Object System.Collections.ArrayList
 $script:Exceptions = New-Object System.Collections.ArrayList
 $PlaceholderStatus = if ($Template) { 'WARN' } else { 'FAIL' }
+# An organization playbook: one organization, described in org/org.json (org/README.md).
+$OrgDir = Join-Path $Playbook 'org'
+$OrgDef = $null
+$orgJson = Join-Path $OrgDir 'org.json'
+# PLAYBOOK_IGNORE_ORG=1 (the test suites) checks as the base playbook would, with the example organizations.
+if ($env:PLAYBOOK_IGNORE_ORG -ne '1' -and (Test-Path -LiteralPath $orgJson)) { $OrgDef = [IO.File]::ReadAllText($orgJson) | ConvertFrom-Json }
+# The organization's database: sqlserver (the default: stored procedures only) or postgresql (prepared statements).
+$Postgres = [bool]($OrgDef -and "$($OrgDef.database)" -eq 'postgresql')
 
 function Add-Check {
     param([string]$Id, [string]$Status, [string]$Message, [string]$File = '')
@@ -209,7 +219,8 @@ $script:PlaybookVersion = 'unknown'
 $pv = @(Invoke-GitLines $Playbook @('describe', '--tags', '--always'))
 if ($script:GitExit -eq 0 -and $pv.Count -gt 0) { $script:PlaybookVersion = $pv[0] }
 
-$script:VersionsPath = Join-Path $Playbook 'standards/versions.json'
+$script:VersionsPath = if ($OrgDef) { Join-Path $OrgDir 'standards/versions.json' } else { '' }
+if (-not $script:VersionsPath -or -not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $Playbook 'standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) { $script:VersionsPath = Join-Path $TargetFull '.ai/standards/versions.json' }
 if (-not (Test-Path -LiteralPath $script:VersionsPath)) {
     $script:VersionsReviewed = 'missing'
@@ -341,8 +352,10 @@ if (-not (Test-Path -LiteralPath $ProfilePath)) {
 }
 
 if ($P) {
-    # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list, or an empty required answer.
-    $TplPath = Join-Path $Playbook 'templates/project-profile.md'
+    # Placeholders: REPLACE, YYYY-MM-DD, the template's own option list ("a / b"), or an empty required answer. A single
+    # answer in the template is a default that an organization playbook filled in, so a profile may keep it.
+    $TplPath = if ($OrgDef) { Join-Path $OrgDir 'templates/project-profile.md' } else { '' }
+    if (-not $TplPath -or -not (Test-Path -LiteralPath $TplPath)) { $TplPath = Join-Path $Playbook 'templates/project-profile.md' }
     $Tpl = if (Test-Path -LiteralPath $TplPath) { Read-ProfileTable $TplPath } else { $null }
     $Required = @('project name', 'what it does (one sentence)', 'owning organization', 'app shape', 'who uses it', 'protected or public', 'profile written')
     $placeholderRows = 0
@@ -353,7 +366,7 @@ if ($P) {
         if ($a -cmatch 'REPLACE') { $why = 'still says REPLACE' }
         elseif ($a -match 'YYYY-MM-DD') { $why = 'date not filled in' }
         elseif ($a -eq '' -and $Required -contains $k) { $why = 'no answer' }
-        elseif ($Tpl -and $Tpl.Contains($k) -and $Tpl[$k].Answer -ne '' -and $a -eq $Tpl[$k].Answer) { $why = 'still the template''s list of options' }
+        elseif ($Tpl -and $Tpl.Contains($k) -and $Tpl[$k].Answer -match ' / ' -and $a -eq $Tpl[$k].Answer) { $why = 'still the template''s list of options' }
         if ($why) {
             $placeholderRows++
             Add-Check 'profile.placeholder' $PlaceholderStatus "Profile row '$($row.Question)' $why" $ProfileRel
@@ -363,6 +376,11 @@ if ($P) {
 
     # Organization
     $orgAns = Get-Answer $P 'owning organization'
+    if ($OrgDef) {
+        $orgRe = if ($OrgDef.profileMatch) { $OrgDef.profileMatch } else { '\b' + [regex]::Escape($OrgDef.name) + '\b' }
+        if ($orgAns -match "(?i)$orgRe") { $Org = $OrgDef.id; Add-Check 'profile.org' 'PASS' "Owning organization: $($OrgDef.name)" $ProfileRel }
+        else { Add-Check 'profile.org' 'FAIL' "This is the $($OrgDef.name) playbook: the owning organization must be $($OrgDef.name) (found '$orgAns')" $ProfileRel }
+    } else {
     $isI = $orgAns -match '\borg\s*-?\s*a\b'
     $isK = $orgAns -match '\borg\s*-?\s*b\b'
     $isP = $orgAns -match '\bpersonal\b'
@@ -370,6 +388,7 @@ if ($P) {
     elseif ($isI -and -not $isK) { $Org = 'orga'; Add-Check 'profile.org' 'PASS' 'Owning organization: Org A' $ProfileRel }
     elseif ($isK -and -not $isI) { $Org = 'orgb'; Add-Check 'profile.org' 'PASS' 'Owning organization: Org B' $ProfileRel }
     else { Add-Check 'profile.org' 'FAIL' "Owning organization must be exactly one of Org A, Org B or Personal (found '$orgAns')" $ProfileRel }
+    }
 
     # Shape
     $shapeAns = (Get-Answer $P 'app shape').ToLower()
@@ -384,6 +403,7 @@ if ($P) {
         $shapeName = @{ desktop = 'Desktop'; web = 'Web'; webdesktop = 'Web and desktop' }[$Shape]
         $orgName = if ($Org -eq 'orgb') { 'Org B' } elseif ($Org -eq 'orga') { 'Org A' } else { 'its organization' }
         $allowed = @()
+        if ($OrgDef -and $Org -eq $OrgDef.id) { $orgName = $OrgDef.name; $allowed = @($OrgDef.shapes) }
         if ($Org -eq 'orga') { $allowed = @('desktop', 'webdesktop') }
         if ($Org -eq 'orgb') { $allowed = @('web') }
         if ($Org -and $Org -ne 'personal' -and $allowed -notcontains $Shape) {
@@ -416,10 +436,13 @@ if ($P) {
     if ($protRow -and $protRow.Answer -notmatch 'REPLACE' -and $protRow.Answer -ne '') { $Protected = $protRow.Answer -match '\bprotected\b' }
     # 'UI kit' row; older profiles have 'Desktop UI kit'. Unset means the standard's default: Tabler for anything with a
     # web side. Any other kit named here turns the Tabler checks off (ui-appearance.md, "Using your own UI kit").
+    # The older row names the desktop app's kit only: a web side still uses Tabler, whatever it says.
     $kit = (Get-Answer $P 'ui kit').Trim()
-    if (-not $kit) { $kit = (Get-Answer $P 'desktop ui kit').Trim() }
+    $desktopRowOnly = $false
+    if (-not $kit) { $kit = (Get-Answer $P 'desktop ui kit').Trim(); $desktopRowOnly = [bool]$kit }
     $kitSet = $kit -and $kit -notmatch 'REPLACE' -and $kit -notmatch '^n/?a$'
-    $TablerKit = ($kit -match 'tabler') -or (-not $kitSet -and (($Shape -eq 'web') -or ($Shape -eq 'webdesktop')))
+    $hasWebSide = ($Shape -eq 'web') -or ($Shape -eq 'webdesktop')
+    $TablerKit = ($kit -match 'tabler') -or ($hasWebSide -and (-not $kitSet -or $desktopRowOnly))
     if ($kitSet) { $KitName = $kit }
 }
 
@@ -752,7 +775,31 @@ function Remove-SqlNoise([string]$Text) {
         })
 }
 
-if ($PhpFiles.Count -gt 0) {
+if ($PhpFiles.Count -gt 0 -and $Postgres) {
+    # PostgreSQL organizations: queries are prepared, with ? or :name parameters. A request value ($_GET, $_POST ...)
+    # put into SQL fails. Any other variable put into SQL (often a table name or a WHERE part from an allow-list) is a
+    # WARN: a person confirms that it can only be a fixed value. $1 parameters are not variables.
+    $sqlShape = '(?i)\bSELECT\b.*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bWITH\s+\w+\s+AS\s*\('
+    $requestVar = '\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\b'
+    $failHits = New-Object System.Collections.ArrayList
+    $warnHits = New-Object System.Collections.ArrayList
+    foreach ($f in $PhpFiles) {
+        $lines = Get-Lines $f
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $l = $lines[$i]
+            if ($l -match '^\s*(//|#|\*|/\*)') { continue }
+            $pgQuery = $l -match '(?i)\bpg_(query|send_query)\s*\('
+            $sqlDq = @([regex]::Matches($l, '"(?:[^"\\]|\\.)*"') | Where-Object { $_.Value -match $sqlShape -and $_.Value -match '\$[A-Za-z_]|\{\$' })
+            $sqlJoin = ($l -match "[`"']\s*\.\s*\$[A-Za-z_]") -and (@([regex]::Matches($l, "'(?:[^'\\]|\\.)*'|`"(?:[^`"\\]|\\.)*`"") | Where-Object { $_.Value -match $sqlShape }).Count -gt 0)
+            if (-not ($pgQuery -or $sqlDq.Count -gt 0 -or $sqlJoin)) { continue }
+            $hit = [pscustomobject]@{ File = $f; Line = $i + 1; Text = $l.Trim() }
+            if ($l -match $requestVar) { [void]$failHits.Add($hit) } else { [void]$warnHits.Add($hit) }
+        }
+    }
+    if ($failHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'FAIL' 'PHP puts a request value ($_GET, $_POST ...) into SQL: pass it as a ? or :name parameter' (Format-Hits $failHits) }
+    if ($warnHits.Count -gt 0) { Add-Check 'sql.php-prepared' 'WARN' 'PHP puts a variable into SQL (or calls pg_query): make sure that it can only be a fixed value or an allow-listed name, or use a parameter' (Format-Hits $warnHits) }
+    if ($failHits.Count -eq 0 -and $warnHits.Count -eq 0) { Add-Check 'sql.php-prepared' 'PASS' "No SQL built from variables ($($PhpFiles.Count) PHP files): queries use parameters" }
+} elseif ($PhpFiles.Count -gt 0) {
     $rawHits = New-Object System.Collections.ArrayList
     $tok = '(?<c>//[^\n]*|#(?!\[)[^\n]*|/\*[\s\S]*?\*/)|(?<hd><<<\s*[''"]?(?<id>[A-Za-z_]\w*)[''"]?\r?\n[\s\S]*?\r?\n\s*\k<id>\b)|(?<s>''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")'
     $sqlUpper = '(?-i)\bSELECT\s+[\s\S]+?\s+FROM\s+[\w\[]|\bINSERT\s+INTO\b|\bUPDATE\s+[\w.\[\]]+\s+SET\b|\bDELETE\s+FROM\b|\bMERGE\s+(INTO\s+)?[\w.\[\]]+[\s\S]*?\bUSING\b|\bTRUNCATE\s+TABLE\b'
@@ -791,10 +838,10 @@ if ($SqlFiles.Count -eq 0) {
             $ctxStart = [Math]::Max(0, $i - 3)
             $ctx = ($lines[$ctxStart..$i]) -join ' '
             if ($l -match '(?i)\bCREATE\s+TABLE\s+(?!#)') {
-                if ($ctx -notmatch '(?i)IF\s+OBJECT_ID\s*\([^)]*\)\s+IS\s+NULL|IF\s+NOT\s+EXISTS') { [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = 'CREATE TABLE without IF OBJECT_ID ... IS NULL' }) }
+                if ($ctx -notmatch '(?i)IF\s+OBJECT_ID\s*\([^)]*\)\s+IS\s+NULL|IF\s+NOT\s+EXISTS') { [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = $(if ($Postgres) { 'CREATE TABLE without IF NOT EXISTS' } else { 'CREATE TABLE without IF OBJECT_ID ... IS NULL' }) }) }
             }
             if ($l -match '(?i)\bCREATE\s+(PROC|PROCEDURE|FUNCTION|VIEW|TRIGGER)\b') {
-                [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = 'CREATE without OR ALTER' })
+                [void]$migFail.Add([pscustomobject]@{ File = $f; Line = $i + 1; Why = $(if ($Postgres) { 'CREATE without OR REPLACE' } else { 'CREATE without OR ALTER' }) })
             }
             # Column adds need a guard somewhere earlier in the same batch (since the last GO). Constraint adds are
             # usually guarded by an existence check on the constraint, so they are not judged here.
@@ -806,8 +853,8 @@ if ($SqlFiles.Count -eq 0) {
             }
         }
     }
-    if ($migFail.Count -gt 0) { Add-Check 'sql.migrations' 'FAIL' "Migrations must run twice safely: $($migFail[0].Why) (IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures)" (Format-Hits $migFail) }
-    elseif ($migWarn.Count -gt 0) { Add-Check 'sql.migrations' 'WARN' 'ALTER TABLE ... ADD without an IF COL_LENGTH(...) IS NULL guard: may fail on a second run' (Format-Hits $migWarn) }
+    if ($migFail.Count -gt 0) { Add-Check 'sql.migrations' 'FAIL' "Migrations must run twice safely: $($migFail[0].Why) $(if ($Postgres) { '(IF NOT EXISTS for tables, CREATE OR REPLACE for functions and views)' } else { '(IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures)' })" (Format-Hits $migFail) }
+    elseif ($migWarn.Count -gt 0) { Add-Check 'sql.migrations' 'WARN' $(if ($Postgres) { 'ALTER TABLE ... ADD without IF NOT EXISTS: may fail on a second run' } else { 'ALTER TABLE ... ADD without an IF COL_LENGTH(...) IS NULL guard: may fail on a second run' }) (Format-Hits $migWarn) }
     else { Add-Check 'sql.migrations' 'PASS' "Migrations are idempotent ($($MigSql.Count) files)" }
 
     $rollback = @($TestSql | Where-Object { (Get-Text $_) -match '(?i)\bROLLBACK\b' })
@@ -815,7 +862,7 @@ if ($SqlFiles.Count -eq 0) {
     elseif ($TestSql.Count -gt 0) { Add-Check 'sql.tests' 'FAIL' 'Test SQL file never rolls back: run tests in a transaction and ROLLBACK' (Format-FileList $TestSql) }
     else { Add-Check 'sql.tests' 'FAIL' 'No SQL test file (name containing "test") that runs in a transaction and rolls back' }
 
-    $purgeProc = @($MigSql | Where-Object { (Get-Text $_) -match '(?i)CREATE\s+(OR\s+ALTER\s+)?PROC(EDURE)?\s+[\w.\[\]]*purge' })
+    $purgeProc = @($MigSql | Where-Object { (Get-Text $_) -match '(?i)CREATE\s+(OR\s+(ALTER|REPLACE)\s+)?(PROC(EDURE)?|FUNCTION)\s+[\w.\[\]]*purge' })
     $purgeSched = @($ProjFiles | Where-Object { ((Get-Ext $_) -eq '.timer' -or (Get-Name $_) -match '(?i)cron') -and ((Get-Name $_) -match '(?i)purge' -or (Get-Text $_) -match '(?i)purge') })
     if ($purgeProc.Count -gt 0 -and $purgeSched.Count -gt 0) { Add-Check 'sql.purge' 'PASS' "Purge procedure and schedule present ($(Format-FileList (@($purgeProc) + @($purgeSched))))" }
     elseif ($purgeProc.Count -gt 0) { Add-Check 'sql.purge' 'WARN' 'Purge procedure found but no schedule (systemd .timer or cron file) in the repo' ($purgeProc[0]) }
@@ -849,7 +896,9 @@ foreach ($f in $phpFileSet) {
     }
 }
 if ($phpSources.Count -eq 0) {
-    if ($HasWeb) { Add-Check 'php.version' 'WARN' 'Web app, but no PHP version is named in the profile, a Dockerfile, compose file or deploy file' $ProfileRel }
+    # A web app in another language (Python, Node) says "None" in the profile and has no PHP files.
+    if ($profPhp -match '^(?i)\s*(none|n/?a|no php)\b' -and $PhpFiles.Count -eq 0) { Add-Check 'php.version' 'SKIP' 'No PHP in this project (the profile says None)' }
+    elseif ($HasWeb) { Add-Check 'php.version' 'WARN' 'Web app, but no PHP version is named in the profile, a Dockerfile, compose file or deploy file' $ProfileRel }
     else { Add-Check 'php.version' 'SKIP' 'No PHP in this project' }
 } else {
     $phpExc = $false
@@ -958,11 +1007,21 @@ else { Add-Check 'pinned.versions' 'SKIP' 'No package.json, Cargo.toml or Pretti
 $phCode = @(Find-InFiles @($CodeFiles | Where-Object { (Get-Ext $_) -ne '.example' -and (Get-Name $_) -notmatch '\.example\.' -and $_ -notmatch '(?i)(^|/)docs/' }) '(?<!WITH\s)\bREPLACE(_[A-Z_]+)?\b(?!\s*\()' -CaseSensitive)
 if ($phCode.Count -gt 0) { Add-Check 'placeholders.code' 'WARN' "REPLACE placeholders left in code or config ($($phCode.Count))" (Format-Hits $phCode) }
 
+# ---------- the organization's own checks (org/checks.ps1) ----------
+
+# Dot-sourced, so it sees every variable and helper above: $Org, $P, $Shape, $Protected, $Students, $HasWeb,
+# $HasDesktop, $ProjFiles, $PhpFiles, Add-Check, Find-InFiles, Get-Text, Format-Hits and the rest.
+$orgChecks = Join-Path $OrgDir 'checks.ps1'
+if ($OrgDef -and $Org -eq $OrgDef.id -and (Test-Path -LiteralPath $orgChecks)) { . $orgChecks }
+
 # ---------- 11. by hand (release checklist items a script cannot see) ----------
 
 Add-Check 'manual.review' 'SKIP' 'By hand: a second tool reviewed the change, and the diff was scanned for secrets and real device names'
 Add-Check 'manual.test-first' 'SKIP' 'By hand: the change went to the test site or the first Intune ring first'
-if ($SqlFiles.Count -gt 0) { Add-Check 'manual.sql-logins' 'SKIP' 'By hand: run the SQL test file on the test database (each login can run only its own procedures)' }
+if ($SqlFiles.Count -gt 0) {
+    $loginRule = if ($Postgres) { 'each database role has only the grants it needs' } else { 'each login can run only its own procedures' }
+    Add-Check 'manual.sql-logins' 'SKIP' "By hand: run the SQL test file on the test database ($loginRule)"
+}
 if ($HasWeb) { Add-Check 'manual.hosts' 'SKIP' 'By hand: run scripts/check-host.sh on each server (OS, SELinux/AppArmor, nginx -t, PHP, TLS, secrets modes, purge timer)' }
 if ($HasDesktop) { Add-Check 'manual.intune' 'SKIP' 'By hand: installers signed with a timestamp; the release goes to the first Intune ring first' }
 if ($Org -eq 'orga' -and $HasWeb) { Add-Check 'manual.backups' 'SKIP' 'By hand: nightly database backup, a restore test this month, Uptime Kuma alerts for every public name' }

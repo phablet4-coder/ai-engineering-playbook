@@ -10,6 +10,9 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { powershellCommand } from '../lib/playbook.js';
 
+// These tests use the example organizations, also in an organization playbook (org/org.json).
+process.env.PLAYBOOK_IGNORE_ORG = '1';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'server.js');
 const TEMPLATE_REPO = process.env.PLAYBOOK_TEST_TEMPLATE_REPO || path.join(os.homedir(), 'github', 'orga-desktop-template');
@@ -44,7 +47,7 @@ const call = (name, args = {}) => client.callTool({ name, arguments: args });
 before(async () => {
   // The SDK's trimmed default environment, as many MCP clients use (no PLAYBOOK_ROOT, no PATHEXT): the server must
   // find the playbook relative to server.js and still run PowerShell and git.
-  const env = getDefaultEnvironment();
+  const env = { ...getDefaultEnvironment(), PLAYBOOK_IGNORE_ORG: '1' };
   client = new Client({ name: 'playbook-mcp-test', version: '0.0.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env, stderr: 'ignore' }));
 });

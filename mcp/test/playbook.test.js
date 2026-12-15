@@ -19,6 +19,10 @@ import {
   validateTarget,
 } from '../lib/playbook.js';
 
+// These tests use the example organizations. In an organization playbook (org/org.json) they still read the playbook as
+// the base does; the organization test below turns that off for its own folder.
+process.env.PLAYBOOK_IGNORE_ORG = '1';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('findPlaybookRoot: relative to the server by default, PLAYBOOK_ROOT overrides, bad override is a plain error', () => {
@@ -158,4 +162,51 @@ test('summarizeCheck: an older report without ACCEPTED still works', () => {
   assert.equal(s.counts.ACCEPTED, 0);
   assert.match(s.text, /No FAIL lines/);
   assert.doesNotMatch(s.text, /ACCEPTED lines/);
+});
+
+test('an organization playbook (org/org.json): its own standards, one owner, its shapes and profile defaults', async () => {
+  const lib = await import('../lib/playbook.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'org-playbook-'));
+  process.env.PLAYBOOK_IGNORE_ORG = '0';
+  try {
+    fs.cpSync(path.join(ROOT, 'templates', 'org'), path.join(root, 'org'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'templates'));
+    fs.copyFileSync(path.join(ROOT, 'templates', 'project-profile.md'), path.join(root, 'templates', 'project-profile.md'));
+    const orgJson = path.join(root, 'org', 'org.json');
+    const j = JSON.parse(fs.readFileSync(orgJson, 'utf8'));
+    j.profileDefaultsProtected = { 'Sign-in provider now': 'The org portal' };
+    j.notes = ['Every app is reviewed by the org security team.'];
+    fs.writeFileSync(orgJson, JSON.stringify(j));
+
+    const ctx = lib.orgContext(root);
+    assert.deepEqual(ctx.owners, ['myorg']);
+    assert.deepEqual(lib.listStandardFiles(root), ['README.md', 'org.md']);
+    assert.equal(lib.readVersions(root).json.serverOs.myorg.id, 'ubuntu');
+
+    const d = lib.getDecisionPath(root, { org: 'myorg', isProtected: true });
+    assert.equal(d.organization.answer, 'My Org');
+    assert.equal(d.shape.answer, 'Web');
+    assert.equal(d.shape.needsException, false);
+    assert.ok(d.notes.includes('Every app is reviewed by the org security team.'));
+    assert.ok(d.chatToolFiles.includes('standards/org.md'));
+    assert.ok(!d.chatToolFiles.includes('standards/identity.md'), 'files the organization does not have are not listed');
+    assert.equal(lib.getDecisionPath(root, { org: 'myorg', shape: 'desktop' }).shape.needsException, true);
+    assert.throws(() => lib.getDecisionPath(root, { org: 'orga' }), /Owner must be one of: myorg/);
+
+    const t = lib.getProfileTemplate(root, { org: 'myorg', isProtected: true }).text;
+    assert.match(t, /^\| Owning organization \| My Org \|/m);
+    assert.match(t, /^\| Sign-in provider now \| The org portal \|/m);
+    assert.match(t, /^\| Server OS \| Ubuntu 24\.04 \|/m);
+
+    const f = lib.findRule(root, { query: 'server os' });
+    assert.ok(f.matches.length > 0 && f.matches.every((m) => m.appliesTo.join() === 'My Org'));
+  } finally {
+    process.env.PLAYBOOK_IGNORE_ORG = '1';
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('with PLAYBOOK_IGNORE_ORG=1 the playbook serves the example organizations', async () => {
+  const lib = await import('../lib/playbook.js');
+  assert.deepEqual(lib.orgContext(ROOT).owners, ['orga', 'orgb', 'personal']);
 });

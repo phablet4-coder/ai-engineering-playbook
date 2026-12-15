@@ -1,0 +1,9 @@
+{
+  "about": "How retrofit-plan.ps1 suggests fixing My Org's own check ids. checks: id -> [priority 1-7, rule, action]; areas: id prefix -> [priority, rule].",
+  "checks": {
+    "myorg.roles": [3, "standards/org.md, \"My Org-only rules\"", "Name the roles, including admin, in the profile's Roles row"]
+  },
+  "areas": {
+    "myorg": [3, "standards/org.md"]
+  }
+}
