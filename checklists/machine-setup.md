@@ -17,13 +17,19 @@ use the "PowerShell 7" app or `pwsh` in Windows Terminal. Do not use "Windows Po
 
 **macOS and Linux shortcut:** `scripts/bootstrap.sh` does steps 1 to 4 in one run, in bash (a new machine possibly does
 not have `pwsh` yet). The script does these tasks:
-- It checks each tool and shows how to install the tools that are missing (`--install` installs them; Homebrew on
-  macOS).
-- It checks Docker and the GitHub sign-in.
-- It clones the playbook to `~/github/ai-playbook` and each project repo that you name.
+- On macOS, it checks Apple's developer tools and Homebrew. If they are missing, it starts their installs.
+- It checks each tool and installs the required tools that are missing (Homebrew on macOS). `--all` also installs
+  Aider and LM Studio. `--check` installs nothing and only shows what is missing. On Linux, it shows the install steps
+  for the tools that it cannot install.
+- It updates Node.js if it is older than version 20 (macOS).
+- It starts Docker Desktop if it is not running (macOS), and it checks for 10 GB of free disk space.
+- It starts `gh auth login` if the GitHub CLI is not signed in.
+- It clones the playbook to `~/github/ai-playbook` and each project repo that you name. For an organization playbook,
+  it uses `~/github/ai-playbook-<id>`.
 - Then it runs `install.ps1 -RegisterMcp -SecurityAudit`.
 
-You can safely run it again. It works from any folder: `bash bootstrap.sh --install my-project`. Then do step 5.
+You can safely run it again. It works from any folder: `bash bootstrap.sh my-project`. For an organization playbook,
+add `--org <id>`, or run the copy of the script that is in a clone of that playbook. Then do step 5.
 
 ## 1. Install the tools
 

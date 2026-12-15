@@ -1,38 +1,81 @@
 #!/usr/bin/env bash
 # Sets up a macOS or Linux machine for the pipeline, the way checklists/machine-setup.md describes:
-# checks the foundation tools, clones the playbook to ~/github/ai-playbook (and any project repos you name),
-# then runs scripts/install.ps1 -RegisterMcp -SecurityAudit with PowerShell 7.
+# checks every prerequisite, installs the tools that are missing, clones the playbook (and any project repos you
+# name), then runs scripts/install.ps1 -RegisterMcp -SecurityAudit with PowerShell 7.
+#
+# Works for the base playbook (cloned to ~/github/ai-playbook) and for an organization playbook (cloned to
+# ~/github/ai-playbook-<id>). When you run the copy inside a playbook clone, it finds which playbook that is
+# (org/org.json and the clone's origin), so no option is needed.
 #
 # It is bash, not PowerShell, because a new machine may not have pwsh yet. Safe to run again at any time:
 # it never deletes anything, skips repos that are already cloned, and only pulls a clone that is clean and on main.
 #
 # Usage (works from any folder):
-#   bash bootstrap.sh                       check the tools, clone or update the playbook, run the installer
-#   bash bootstrap.sh --install             also install missing tools (Homebrew on macOS; prints the steps on Linux)
-#   bash bootstrap.sh my-app other     also clone <owner>/my-app and <owner>/other into ~/github
+#   bash bootstrap.sh                 check, install missing required tools, clone or update the playbook, run the installer
+#   bash bootstrap.sh --check         only check and report; install nothing
+#   bash bootstrap.sh --all           also install the optional tools (Aider, LM Studio) for a local-model machine
+#   bash bootstrap.sh --org acme      set up the organization playbook <owner>/ai-playbook-acme in ~/github/ai-playbook-acme
+#   bash bootstrap.sh my-app other    also clone <owner>/my-app and <owner>/other into ~/github
 #
+# Environment: PLAYBOOK_OWNER (GitHub account; default: the account of the clone this script is in, else the
+# signed-in gh account), PLAYBOOK_REPO (owner/name of the playbook repo, when its name is not the folder name).
+# Installs use Homebrew on macOS. On Linux, tools with no simple install are listed with the steps to follow.
 # Exit code: 0 when every required tool is present and the steps ran, 1 otherwise.
 # Written for the bash 3.2 that ships with macOS: no associative arrays, mapfile or ${var,,}.
 
 set -u
 
-# The GitHub account that holds the playbook and your projects. Set PLAYBOOK_OWNER, or change the default here.
-OWNER="${PLAYBOOK_OWNER:-your-github-account}"
-# The playbook repository. Set PLAYBOOK_REPO if yours has another name; it is always cloned to ~/github/ai-playbook.
-PLAYBOOK_REPO="${PLAYBOOK_REPO:-$OWNER/ai-playbook}"
-GITHUB_DIR="$HOME/github"
-PLAYBOOK="$GITHUB_DIR/ai-playbook"
-
-INSTALL=0
+INSTALL=1
+INSTALL_OPTIONAL=0
+ORG_ID=""
 REPOS=""
-for arg in "$@"; do
-    case "$arg" in
-        --install) INSTALL=1 ;;
-        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        -*) echo "Unknown option: $arg (use --install or --help)"; exit 2 ;;
-        *) REPOS="$REPOS $arg" ;;
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install) INSTALL=1 ;;  # the default now; still accepted
+        --check) INSTALL=0 ;;
+        --all) INSTALL_OPTIONAL=1 ;;
+        --org) [ $# -ge 2 ] || { echo "--org needs the organization id, for example: --org acme"; exit 2; }; shift; ORG_ID="$1" ;;
+        --org=*) ORG_ID="${1#--org=}" ;;
+        -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) echo "Unknown option: $1 (use --check, --all, --org <id> or --help)"; exit 2 ;;
+        *) REPOS="$REPOS $1" ;;
     esac
+    shift
 done
+
+# The playbook clone this script sits in, if any. Read from files, not with git: on a new Mac, the first call to
+# /usr/bin/git opens the Apple developer tools dialog, and step 1 checks those first.
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+SELF_PLAYBOOK="$(dirname "$SCRIPT_DIR")"
+SELF_ORG=""
+SELF_REPO=""
+if [ -f "$SELF_PLAYBOOK/scripts/install.ps1" ]; then
+    if [ -f "$SELF_PLAYBOOK/org/org.json" ]; then
+        SELF_ORG="$(sed -n 's/^[[:space:]]*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SELF_PLAYBOOK/org/org.json" | head -n 1)"
+    fi
+    if [ -f "$SELF_PLAYBOOK/.git/config" ]; then
+        # The url line of [remote "origin"], made into owner/name.
+        SELF_REPO="$(awk '/^\[remote "origin"\]/{o=1;next} /^\[/{o=0} o && $1=="url"{print $3; exit}' "$SELF_PLAYBOOK/.git/config" \
+            | sed -n 's#^.*github\.com[:/]\([^/]*/[^/]*\)$#\1#p' | sed 's/\.git$//')"
+    fi
+fi
+SELF_OWNER="${SELF_REPO%%/*}"
+if [ -z "$ORG_ID" ]; then
+    ORG_ID="$SELF_ORG"
+elif [ -n "$SELF_REPO" ] && [ "$ORG_ID" != "$SELF_ORG" ]; then
+    SELF_REPO=""  # --org names another playbook than the one this script is in
+fi
+case "$ORG_ID" in
+    "") ;;
+    *[!a-z0-9-]*) echo "The organization id '$ORG_ID' must have only lowercase letters, digits and hyphens (the id in org/org.json)."; exit 2 ;;
+esac
+
+GITHUB_DIR="$HOME/github"
+if [ -n "$ORG_ID" ]; then FOLDER_NAME="ai-playbook-$ORG_ID"; else FOLDER_NAME="ai-playbook"; fi
+PLAYBOOK="$GITHUB_DIR/$FOLDER_NAME"
+# The GitHub account and the playbook repo. Set when they are known; step 4 asks gh for the account if not.
+OWNER="${PLAYBOOK_OWNER:-$SELF_OWNER}"
+PLAYBOOK_REPO="${PLAYBOOK_REPO:-$SELF_REPO}"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -78,16 +121,30 @@ if [ "$OSNAME" = "macOS" ]; then
     # is installed. Without them every brew install fails and /usr/bin/git refuses to run, so check first.
     step "1. Apple developer tools"
     if ! xcode-select -p >/dev/null 2>&1; then
-        bad "Apple's command line tools are not installed. Run: xcode-select --install   (then re-run this script)"
+        if [ "$INSTALL" = 1 ]; then
+            xcode-select --install >/dev/null 2>&1
+            bad "Apple's command line tools are not installed. A window has opened: click Install, wait for it to finish, then re-run this script"
+        else
+            bad "Apple's command line tools are not installed. Run: xcode-select --install   (then re-run this script)"
+        fi
         PROBLEMS=1
         XCODE_BLOCKED=1
     else
         git_out="$(/usr/bin/git --version 2>&1 </dev/null)"
         case "$git_out" in
             *license*|*License*)
-                bad "The Xcode license has not been accepted. Run: sudo xcodebuild -license accept   (then re-run this script)"
-                PROBLEMS=1
-                XCODE_BLOCKED=1 ;;
+                if [ "$INSTALL" = 1 ] && [ -t 0 ]; then
+                    echo "  The Xcode license has not been accepted. Accepting it (sudo asks for your password)..."
+                    sudo xcodebuild -license accept </dev/tty
+                    git_out="$(/usr/bin/git --version 2>&1 </dev/null)"
+                fi
+                case "$git_out" in
+                    *license*|*License*)
+                        bad "The Xcode license has not been accepted. Run: sudo xcodebuild -license accept   (then re-run this script)"
+                        PROBLEMS=1
+                        XCODE_BLOCKED=1 ;;
+                    *) ok "Xcode license accepted; $(xcode-select -p)" ;;
+                esac ;;
             *) ok "$(xcode-select -p)" ;;
         esac
     fi
@@ -106,7 +163,7 @@ if [ "$OSNAME" = "macOS" ]; then
         if [ -x /usr/local/bin/brew ]; then eval "$(/usr/local/bin/brew shellenv)"; fi
         if command -v brew >/dev/null 2>&1; then ok "brew installed"; else bad "Homebrew install failed"; PROBLEMS=1; fi
     else
-        bad "brew not found. Install it from https://brew.sh, or run this script with --install"
+        bad "brew not found. Install it from https://brew.sh, or run this script without --check"
         PROBLEMS=1
     fi
 fi
@@ -194,9 +251,11 @@ EOF
 step "2. Tools"
 check_tools
 
-if [ "$INSTALL" = 1 ] && [ -n "$MISSING_REQUIRED$MISSING_OPTIONAL" ]; then
+TO_INSTALL="$MISSING_REQUIRED"
+[ "$INSTALL_OPTIONAL" = 1 ] && TO_INSTALL="$TO_INSTALL $MISSING_OPTIONAL"
+if [ "$INSTALL" = 1 ] && [ -n "$(echo $TO_INSTALL)" ]; then
     step "2a. Installing missing tools"
-    for name in $MISSING_REQUIRED $MISSING_OPTIONAL; do
+    for name in $TO_INSTALL; do
         hint="$(install_hint "$name")"
         if [ -z "$hint" ]; then
             warn "$name: install it by hand: $(manual_hint "$name")"
@@ -213,9 +272,13 @@ if [ "$INSTALL" = 1 ] && [ -n "$MISSING_REQUIRED$MISSING_OPTIONAL" ]; then
     check_tools
 fi
 
-if [ -n "$MISSING_REQUIRED$MISSING_OPTIONAL" ] && [ "$INSTALL" = 0 ]; then
+if [ -n "$MISSING_REQUIRED$MISSING_OPTIONAL" ]; then
     echo
-    echo "  To install what is missing, re-run with --install, or by hand:"
+    if [ "$INSTALL" = 0 ]; then
+        echo "  To install what is missing, re-run without --check, or by hand:"
+    else
+        echo "  Still missing. Install by hand, or re-run (optional tools install only with --all):"
+    fi
     for name in $MISSING_REQUIRED $MISSING_OPTIONAL; do
         hint="$(install_hint "$name")"
         printf '    %-7s %s\n' "$name" "${hint:-$(manual_hint "$name")}"
@@ -226,15 +289,40 @@ fi
 if command -v node >/dev/null 2>&1; then
     major="$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')"
     if [ -n "$major" ] && [ "$major" -lt 20 ] 2>/dev/null; then
-        bad "node $major is too old: the MCP server needs Node 20 or later"
-        PROBLEMS=1
+        if [ "$INSTALL" = 1 ] && [ "$OSNAME" = "macOS" ] && command -v brew >/dev/null 2>&1; then
+            echo "  node $major is too old (the MCP server needs Node 20 or later). Updating it with Homebrew..."
+            brew upgrade node >/dev/null 2>&1 || brew install node
+            add_path_dirs
+            hash -r 2>/dev/null
+            major="$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')"
+        fi
+        if [ -n "$major" ] && [ "$major" -lt 20 ] 2>/dev/null; then
+            bad "node $major is too old: the MCP server needs Node 20 or later ($(command -v node))"
+            PROBLEMS=1
+        else
+            ok "node $(node --version 2>/dev/null)"
+        fi
     fi
 fi
 
 # --- 3. Services and sign-in ---------------------------------------------------
 step "3. Services and sign-in"
 if command -v docker >/dev/null 2>&1; then
-    if docker info >/dev/null 2>&1; then
+    DOCKER_UP=0
+    docker info >/dev/null 2>&1 && DOCKER_UP=1
+    if [ "$DOCKER_UP" = 0 ] && [ "$INSTALL" = 1 ] && [ "$OSNAME" = "macOS" ] && open -a Docker >/dev/null 2>&1; then
+        # The first start shows Docker's terms and a sign-in screen: accept the terms; the sign-in can be skipped.
+        printf '  Starting Docker Desktop (on the first start, accept its terms in the window that opens)'
+        waited=0
+        while [ "$waited" -lt 180 ]; do
+            if docker info >/dev/null 2>&1; then DOCKER_UP=1; break; fi
+            printf '.'
+            sleep 5
+            waited=$((waited + 5))
+        done
+        echo
+    fi
+    if [ "$DOCKER_UP" = 1 ]; then
         ok "Docker is running"
     elif [ "$OSNAME" = "macOS" ]; then
         bad "Docker is installed but not running: open Docker Desktop (open -a Docker), wait for it to start, re-run"
@@ -249,11 +337,30 @@ if command -v docker >/dev/null 2>&1; then
     fi
 fi
 
+# The security scan and probe images take about 4.5 GB; projects and their images need more.
+free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+if [ -n "$free_kb" ]; then
+    free_gb=$((free_kb / 1024 / 1024))
+    if [ "$free_gb" -lt 10 ]; then
+        warn "Only $free_gb GB free on the disk of $HOME. Keep 10 GB free: the security tool images alone use about 4.5 GB"
+    else
+        ok "$free_gb GB free on the disk of $HOME"
+    fi
+fi
+
 GH_OK=0
+GH_USER=""
 if command -v gh >/dev/null 2>&1; then
+    if ! gh auth status >/dev/null 2>&1 && [ "$INSTALL" = 1 ] && [ -t 0 ]; then
+        echo "  GitHub CLI is not signed in. Starting gh auth login (choose GitHub.com, and yes to authenticate Git):"
+        gh auth login </dev/tty
+    fi
     if gh auth status >/dev/null 2>&1; then
-        ok "GitHub CLI signed in as $(gh api user --jq .login 2>/dev/null || echo '(unknown)')"
+        GH_USER="$(gh api user --jq .login 2>/dev/null)"
+        ok "GitHub CLI signed in as ${GH_USER:-(unknown)}"
         GH_OK=1
+        # Lets git pull over HTTPS with the gh sign-in, so a pull never stops at a password prompt.
+        gh auth setup-git >/dev/null 2>&1
     else
         bad "GitHub CLI is not signed in. Run: gh auth login   (then re-run this script)"
         PROBLEMS=1
@@ -352,12 +459,21 @@ if command -v git >/dev/null 2>&1; then
     mkdir -p "$GITHUB_DIR"
     [ "$OSNAME" = "macOS" ] && ignore_os_files
     # Old locations from before ~/github was the rule. On macOS ~/GitHub is the same folder (the disk ignores case).
-    for old in "$HOME/ai-playbook" "$HOME/Documents/GitHub/ai-playbook" "$HOME/Developer/ai-playbook"; do
+    for old in "$HOME/$FOLDER_NAME" "$HOME/Documents/GitHub/$FOLDER_NAME" "$HOME/Developer/$FOLDER_NAME"; do
         [ -d "$old/.git" ] && warn "Old playbook clone at $old. The playbook expects $PLAYBOOK; delete the old one once nothing uses it."
     done
-    clone_or_update "$PLAYBOOK_REPO" "$PLAYBOOK" || PROBLEMS=1
+    [ -z "$OWNER" ] && OWNER="$GH_USER"
+    [ -z "$PLAYBOOK_REPO" ] && [ -n "$OWNER" ] && PLAYBOOK_REPO="$OWNER/$FOLDER_NAME"
+    if [ -z "$PLAYBOOK_REPO" ]; then
+        bad "No GitHub account known for the playbook: sign in to gh, or set PLAYBOOK_OWNER (or PLAYBOOK_REPO=owner/name) and re-run"
+        PROBLEMS=1
+    else
+        echo "  Playbook: $PLAYBOOK_REPO -> $PLAYBOOK"
+        clone_or_update "$PLAYBOOK_REPO" "$PLAYBOOK" || PROBLEMS=1
+    fi
     for name in $REPOS; do
         case "$name" in */*) repo="$name"; name="${name##*/}" ;; *) repo="$OWNER/$name" ;; esac
+        case "$repo" in /*) bad "No GitHub account known for $name: write it as owner/$name"; PROBLEMS=1; continue ;; esac
         clone_or_update "$repo" "$GITHUB_DIR/$name" || PROBLEMS=1
     done
 else

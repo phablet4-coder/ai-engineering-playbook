@@ -12,7 +12,8 @@ On macOS and Linux, open Terminal and type `pwsh` first. The prompt changes to `
 `PS /home/<you>>`). Type every command below at that prompt, not at the `%` or `$` prompt of zsh or bash.
 
 If you prepared the machine with `scripts/bootstrap.sh`, that script already cloned the playbook and ran the installer.
-In step 1, run only the last line (`Set-Location ~/github/ai-playbook; git log --oneline -1`). Do every other step as
+In step 1, run only the last line (`Set-Location ~/github/ai-playbook; git log --oneline -1`; for an organization
+playbook, use `~/github/ai-playbook-<id>`). Do every other step as
 written. Step 2 must still show its expected result.
 
 ## Record the run
