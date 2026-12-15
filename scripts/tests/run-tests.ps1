@@ -11,6 +11,10 @@
 param([switch]$Templates)
 
 $ErrorActionPreference = 'Stop'
+# These tests use the example organizations. In an organization playbook (org/org.json) the scripts still run as the
+# base playbook would; the organization playbook section below, and org/tests/run-tests.ps1, turn that off.
+$IgnoreOrgBefore = $env:PLAYBOOK_IGNORE_ORG
+$env:PLAYBOOK_IGNORE_ORG = '1'
 $Here = $PSScriptRoot
 $Scripts = Split-Path -Parent $Here
 $Check = Join-Path $Scripts 'check-standard.ps1'
@@ -209,12 +213,31 @@ try {
     $r = Invoke-CheckJson $d
     Assert-True ((Get-Status $r 'profile.org') -contains 'FAIL') 'an unknown owner still FAILs'
 
+    # A web app in Python: the profile says PHP version None, and there is no PHP file.
+    $py = Join-Path ([IO.Path]::GetTempPath()) ('playbook-test-py' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory((Join-Path $py '.ai/decisions')); [void]$script:Temps.Add($py)
+    [void][IO.Directory]::CreateDirectory((Join-Path $py 'app'))
+    [IO.File]::WriteAllText((Join-Path $py 'app/main.py'), "def main():`n    return 1`n")
+    $pyPf = Join-Path $py '.ai/decisions/project-profile.md'
+    $rows = (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|.*$', '| Owning organization | Personal | |' | Where-Object { $_ -notmatch '^\| PHP version \|' }
+    @($rows) + '| PHP version | None | Python |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    $p = @(Get-Line $r 'php.version')
+    Assert-True ($p.Count -eq 1 -and $p[0].status -eq 'SKIP') 'a web app with PHP version None and no PHP file skips php.version'
+    (Get-Content -LiteralPath $pyPf) -replace '^\| PHP version \|.*$', '| PHP version | | |' | Set-Content -LiteralPath $pyPf -Encoding UTF8
+    $r = Invoke-CheckJson $py
+    Assert-True ((Get-Status $r 'php.version') -contains 'WARN') 'a web app with no PHP version named still WARNs'
+
     Write-Output 'UI kit'
     $d = New-Fixture ''
     $pf = Join-Path $d '.ai/decisions/project-profile.md'
     $r = Invoke-CheckJson $d
     $k = @(Get-Line $r 'tabler.assets')
     Assert-True ($k.Count -eq 1 -and $k[0].status -eq 'SKIP' -and $k[0].message -match 'shared/ui') 'an older profile''s Desktop UI kit row is still read'
+    (Get-Content -LiteralPath $pf) -replace '^\| App shape \|.*$', '| App shape | Web and desktop | |' | Set-Content -LiteralPath $pf -Encoding UTF8
+    $r = Invoke-CheckJson $d
+    Assert-True ((Get-Status $r 'tabler.assets') -contains 'FAIL') 'an older Desktop UI kit row of shared/ui still leaves the web side on Tabler'
+    (Get-Content -LiteralPath $pf) -replace '^\| App shape \|.*$', '| App shape | Desktop | |' | Set-Content -LiteralPath $pf -Encoding UTF8
     (Get-Content -LiteralPath $pf) -replace '^\| Desktop UI kit \|.*$', '| UI kit | Tabler in Tauri | |' | Set-Content -LiteralPath $pf -Encoding UTF8
     $r = Invoke-CheckJson $d
     Assert-True ((Get-Status $r 'tabler.assets') -contains 'FAIL') 'UI kit Tabler without its files FAILs'
@@ -372,6 +395,281 @@ try {
     Assert-True ($LASTEXITCODE -eq 2) 'a folder that is not a git repository exits 2'
     }
 
+    Write-Output 'security-scan.ps1, sql part'
+    $Scan = Join-Path (Split-Path -Parent $Scripts) 'tools/security-scan.ps1'
+    $Probe = Join-Path (Split-Path -Parent $Scripts) 'tools/security-probe.ps1'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Output '  skip  needs PowerShell 7' } else {
+    $d = Join-Path ([IO.Path]::GetTempPath()) ('sec-sql-' + [guid]::NewGuid().ToString('N'))
+    foreach ($sub in 'db', 'web', 'vendor/lib') { [void][IO.Directory]::CreateDirectory((Join-Path $d $sub)) }
+    [void]$script:Temps.Add($d)
+    $good = @(
+        'CREATE PROCEDURE dbo.sorted @id INT, @col SYSNAME AS'
+        'BEGIN'
+        "  DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.people WHERE id = @id ORDER BY ' + QUOTENAME(@col);"
+        "  SET @sql = @sql + N' OPTION (RECOMPILE)';"
+        "  EXEC sp_executesql @sql, N'@id INT', @id = @id;"
+        '  EXEC dbo.other @id;'
+        '  -- EXEC(@sql) in a comment is not code'
+        'END'
+        'GRANT EXECUTE ON SCHEMA::dbo TO app_login;'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $d 'db/good.sql'), $good)
+    [IO.File]::WriteAllText((Join-Path $d 'web/good.php'), "<?php`n`$r = sqlsrv_query(`$conn, '{CALL dbo.search(?, ?)}', [`$name, `$col]);`n")
+    [IO.File]::WriteAllText((Join-Path $d 'vendor/lib/skip.sql'), 'EXEC(@x);')
+    git -C $d init -q -b main; git -C $d add -A
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -match 'sql\s+ok\s+0 failing, 1 to check by hand') "parameters, QUOTENAME() and EXECUTE-only grants pass; sp_executesql is reported (exit $LASTEXITCODE)"
+    Assert-True ($out -notmatch 'vendor/') 'vendor folders are not checked'
+
+    $bad = @(
+        'CREATE PROCEDURE dbo.search @name NVARCHAR(100) AS'
+        "  DECLARE @sql NVARCHAR(MAX) = N'SELECT * FROM dbo.people WHERE name = ''' + @name + N'''';"
+        '  EXEC(@sql);'
+        "  EXEC sp_executesql N'SELECT * FROM t WHERE a = ' + @name;"
+        "EXEC xp_cmdshell 'dir';"
+        'ALTER ROLE db_owner ADD MEMBER app_login;'
+        'GRANT SELECT ON dbo.people TO app_login;'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $d 'db/bad.sql'), $bad)
+    [IO.File]::WriteAllText((Join-Path $d 'web/bad.php'), "<?php`n`$r = sqlsrv_query(`$conn, ""SELECT * FROM t WHERE id = "" . `$_GET['id']);`n")
+    [IO.File]::WriteAllText((Join-Path $d 'web/bad.py'), "cur.execute(f""SELECT * FROM t WHERE id = {i}"")`ncur.execute(""SELECT * FROM t WHERE id = %s"", (i,))`n")
+    git -C $d add -A
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 1) "dynamic SQL built from a value fails (exit $LASTEXITCODE)"
+    foreach ($id in 'dynamic-sql-concat  db/bad.sql:2', 'exec-dynamic  db/bad.sql:3', 'dynamic-sql-concat  db/bad.sql:4', 'xp-cmdshell  db/bad.sql:5', 'grant-high-privilege  db/bad.sql:6', 'grant-table  db/bad.sql:7', 'sql-concat-php  web/bad.php:2', 'sql-concat-py  web/bad.py:1') {
+        Assert-True ($out.Contains($id)) "reports $id"
+    }
+    Assert-True ($out -notmatch 'web/bad.py:2') 'a Python query with placeholders passes'
+
+    $acc = @('dynamic-sql-concat', 'exec-dynamic', 'xp-cmdshell', 'grant-high-privilege', 'sql-concat-php', 'sql-concat-py') | ForEach-Object { @{ tool = 'sql'; id = $_; reason = 'test fixture'; approvedBy = 'test'; approvedOn = $script:Approved; reviewBy = $script:Review } }
+    [IO.File]::WriteAllText((Join-Path $d '.security-accepted.json'), (@{ accepted = $acc } | ConvertTo-Json -Depth 5))
+    $out = & pwsh -NoProfile -File $Scan -Path $d -Only sql | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -match '\d+ accepted') "accepted sql findings pass (exit $LASTEXITCODE)"
+
+    $pinned = $true
+    foreach ($f in $Scan, $Probe) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f), "(?m)^\s+\w+\s+= '([^']+/[^']+)'")) { if ($m.Groups[1].Value -notmatch ':[\w.\-]+@sha256:[0-9a-f]{64}$') { $pinned = $false; Write-Output "    not pinned by digest: $($m.Groups[1].Value)" } }
+    }
+    Assert-True $pinned 'every scanner image is pinned by tag and digest'
+
+    Write-Output 'security-probe.ps1'
+    $null = & pwsh -NoProfile -File $Probe -Target 'https://example.com'
+    Assert-True ($LASTEXITCODE -eq 2) 'a target that is not localhost is refused without -Network'
+    $null = & pwsh -NoProfile -File $Probe -Target 'ftp://localhost/'
+    Assert-True ($LASTEXITCODE -eq 2) 'a target that is not http or https is refused'
+    $null = & pwsh -NoProfile -File $Probe -Target 'http://localhost:8080' -Only 'api'
+    Assert-True ($LASTEXITCODE -eq 2) 'the api part without -ApiSpec exits 2'
+
+    $null = & docker info --format '{{.ServerVersion}}' 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output '  skip  the rest needs Docker running' } else {
+    # A tiny app with an unsafe cookie and a database error page, run with the Python inside the ZAP image.
+    $zapImage = ([regex]::Match([IO.File]::ReadAllText($Probe), "zap\s+= '([^']+)'")).Groups[1].Value
+    $app = Join-Path ([IO.Path]::GetTempPath()) ('probe-app-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($app); [void]$script:Temps.Add($app)
+    $py = @(
+        'from http.server import BaseHTTPRequestHandler, HTTPServer'
+        'from urllib.parse import unquote'
+        'class H(BaseHTTPRequestHandler):'
+        '    def do_GET(s):'
+        '        p = unquote(s.path)'
+        '        if p.startswith("/item") and "''" in p: code, body = 500, "SQLSTATE[42000]: [Microsoft][ODBC Driver 18 for SQL Server]Incorrect syntax"'
+        '        elif p in ("/", "/item"): code, body = 200, "<html><body><a href=\"/item\">item</a></body></html>"'
+        '        else: code, body = 404, "not found"'
+        '        s.send_response(code); s.send_header("Content-Type", "text/html")'
+        '        if code == 200: s.send_header("Set-Cookie", "sid=abc; Path=/")'
+        '        s.end_headers(); s.wfile.write(body.encode())'
+        '    def log_message(s, *a): pass'
+        'HTTPServer(("0.0.0.0", 8000), H).serve_forever()'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $app 'app.py'), $py)
+    $net = 'probe-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $name = 'probe-app-' + $net.Substring(11)
+    try {
+        $null = & docker network create $net 2>&1
+        $null = & docker run -d --name $name --network $net -v "${app}:/app:ro" --entrypoint python3 $zapImage /app/app.py 2>&1
+        foreach ($i in 1..20) { $null = & docker exec $name python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/')" 2>&1; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
+
+        $null = & pwsh -NoProfile -File $Probe -Target 'http://example.com' -Network $net -Only checks
+        Assert-True ($LASTEXITCODE -eq 2) 'a host that is not a container on the network is refused'
+
+        $repo = Join-Path $app 'repo'; [void][IO.Directory]::CreateDirectory($repo)
+        $out = & pwsh -NoProfile -File $Probe -Target "http://${name}:8000" -Network $net -Paths '/item' -Path $repo -OutDir (Join-Path $app 'out1') | Out-String
+        Assert-True ($LASTEXITCODE -eq 1) "a database error page and a bare cookie fail (exit $LASTEXITCODE)"
+        Assert-True ($out -match 'error-leak-sql\s+/item \(quote') 'the database error after a quote is reported'
+        Assert-True ($out -match 'cookie-httponly\s+cookie sid' -and $out -match 'cookie-samesite\s+cookie sid') 'the cookie without HttpOnly and SameSite is reported'
+        Assert-True ($out -match 'passive\s+(FAIL|ok)\s+\d+ high or medium') 'the ZAP baseline ran and was read'
+        Assert-True (Test-Path (Join-Path $app 'out1/zap-passive.json')) 'the ZAP report is written to the report folder'
+
+        $acc = @(
+            @{ tool = 'probe'; id = 'error-leak-sql'; file = '/item' }
+            @{ tool = 'probe'; id = 'cookie-httponly'; file = 'sid' }
+            @{ tool = 'probe'; id = 'cookie-samesite'; file = 'sid' }
+        ) | ForEach-Object { $_ + @{ reason = 'test fixture'; approvedBy = 'test'; approvedOn = $script:Approved; reviewBy = $script:Review } }
+        [IO.File]::WriteAllText((Join-Path $repo '.security-accepted.json'), (@{ accepted = $acc } | ConvertTo-Json -Depth 5))
+        $out = & pwsh -NoProfile -File $Probe -Target "http://${name}:8000" -Network $net -Paths '/item' -Only checks -Path $repo -OutDir (Join-Path $app 'out2') | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and $out -match 'checks\s+ok' -and $out -notmatch '  warn  ') "accepted probe findings pass (exit $LASTEXITCODE)"
+    } finally {
+        $null = & docker rm -f $name 2>&1
+        $null = & docker network rm $net 2>&1
+    }
+    }
+    }
+
+    Write-Output 'organization playbook (org/)'
+    if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Output '  skip  needs PowerShell 7' } else {
+    # A throwaway base repository made from this working tree, so uncommitted changes are tested too, then an
+    # organization playbook made from it by new-org-playbook.ps1.
+    $tb = Join-Path ([IO.Path]::GetTempPath()) ('org-test-' + [guid]::NewGuid().ToString('N'))
+    [void]$script:Temps.Add($tb)
+    $baseRepo = Join-Path $tb 'base'
+    $pbRoot = Split-Path -Parent $Scripts
+    foreach ($rel in (& git -C $pbRoot ls-files --cached --others --exclude-standard)) {
+        $src = Join-Path $pbRoot $rel
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or $rel -match '^org/') { continue }
+        $dst = Join-Path $baseRepo $rel
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+        [IO.File]::Copy($src, $dst, $true)
+    }
+    $gitId = @('-c', 'user.name=t', '-c', 'user.email=t@example.invalid')
+    git -C $baseRepo init -q -b main; git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m base
+    $orgPb = Join-Path $tb 'ai-playbook-acme'
+    $env:PLAYBOOK_IGNORE_ORG = '0'
+    try {
+        $out = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/new-org-playbook.ps1') -Id acme -Name 'Acme Schools' -Path $orgPb | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $orgPb 'org/org.json'))) "new-org-playbook.ps1 makes the playbook (exit $LASTEXITCODE)"
+        $oj = Get-Content (Join-Path $orgPb 'org/org.json') -Raw | ConvertFrom-Json
+        Assert-True ($oj.id -eq 'acme' -and $oj.name -eq 'Acme Schools' -and 'Acme Schools' -match $oj.profileMatch) 'org.json has the id, the name and a pattern that matches the name'
+        Assert-True ((& git -C $orgPb remote get-url upstream) -eq $baseRepo) 'the base is the upstream remote'
+        Assert-True ((Get-Content (Join-Path $orgPb 'org/checks.ps1') -Raw) -match "'acme\.roles'") 'check ids carry the organization id'
+        $null = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/new-org-playbook.ps1') -Id 'Bad Id' -Name x -Path (Join-Path $tb 'bad')
+        Assert-True ($LASTEXITCODE -eq 1) 'an id that is not lower-case letters and digits is refused'
+
+        # Sync: the organization's standards replace the examples, and the project records its playbook.
+        $proj = Join-Path $tb 'proj'
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj '.ai/standards'))
+        [IO.File]::WriteAllText((Join-Path $proj '.ai/standards/org-a.md'), 'left from an earlier sync')
+        $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/sync-playbook.ps1') -Target $proj
+        $std = @(Get-ChildItem (Join-Path $proj '.ai/standards') | ForEach-Object Name | Sort-Object)
+        Assert-True (($std -join ',') -eq 'org.md,README.md,versions.json') "a project gets only the organization's standards ($($std -join ', '))"
+        Assert-True ((Get-Content (Join-Path $proj '.ai/PLAYBOOK_NAME')) -eq 'ai-playbook-acme') 'the project records which playbook it follows'
+        Assert-True (-not (Test-Path (Join-Path $proj '.ai/templates/org'))) 'the starter kit is not copied into projects'
+
+        # check-standard: the profile must name this organization; its own checks run; the examples' do not.
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj '.ai/decisions'))
+        $pf = Join-Path $proj '.ai/decisions/project-profile.md'
+        $rows = @{ 'Project name' = 'Trial'; 'What it does \(one sentence\)' = 'Tests'; 'Owning organization' = 'Acme Schools'; 'App shape' = 'Web'; 'Who uses it' = 'Staff'; 'Protected or public' = 'Protected'; 'Roles' = 'REPLACE' }
+        $lines = Get-Content (Join-Path $orgPb 'templates/project-profile.md')
+        foreach ($k in $rows.Keys) { $lines = $lines -replace "^\| $k \|[^|]*\|", "| $($k.Replace('\','')) | $($rows[$k]) |" }
+        $lines | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $st = { param($id) @($j.checks | Where-Object { $_.id -eq $id } | ForEach-Object status) }
+        Assert-True ((& $st 'profile.org') -contains 'PASS') 'a profile naming the organization passes profile.org'
+        Assert-True ((& $st 'acme.roles') -contains 'WARN') 'org/checks.ps1 runs (acme.roles)'
+        Assert-True (@($j.checks | Where-Object { $_.id -match '^org[ab]\.' }).Count -eq 0) "the example organizations' checks do not run"
+        # A fixed default in the organization's profile template is a valid answer, not a placeholder.
+        [void][IO.Directory]::CreateDirectory((Join-Path $orgPb 'org/templates'))
+        $tl = (Get-Content (Join-Path $orgPb 'templates/project-profile.md')) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 |'
+        $tl | Set-Content -LiteralPath (Join-Path $orgPb 'org/templates/project-profile.md')
+        (Get-Content -LiteralPath $pf) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 |' | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True (@($j.checks | Where-Object { $_.id -eq 'profile.placeholder' -and $_.message -match 'Server OS' }).Count -eq 0) 'a fixed default from the organization template is not a placeholder'
+        (Get-Content -LiteralPath $pf) -replace '^\| Server OS \|[^|]*\|', '| Server OS | Ubuntu 24.04 / Oracle Linux 9 |' | Set-Content -LiteralPath $pf
+        Remove-Item -LiteralPath (Join-Path $orgPb 'org/templates') -Recurse -Force
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True (@($j.checks | Where-Object { $_.id -eq 'profile.placeholder' -and $_.status -eq 'FAIL' -and $_.message -match 'Server OS' }).Count -eq 1) 'a list of options copied from the template is still a placeholder'
+        $plan = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/retrofit-plan.ps1') -Target $proj -Stdout | Out-String
+        Assert-True ($plan -match 'acme\.roles[^\n]*standards/org\.md') 'retrofit-plan uses org/retrofit.json for the organization''s check ids'
+        (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Org A |' | Set-Content -LiteralPath $pf
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'profile.org') -contains 'FAIL') 'a profile naming another organization fails profile.org'
+
+        # "database": "postgresql" in org.json: prepared statements in place of stored procedures.
+        (Get-Content -LiteralPath $pf) -replace '^\| Owning organization \|[^|]*\|', '| Owning organization | Acme Schools |' | Set-Content -LiteralPath $pf
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'api'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $proj 'migrations'))
+        [IO.File]::WriteAllText((Join-Path $proj 'api/good.php'), @'
+<?php
+$s = $db->prepare("SELECT id FROM accounts WHERE id = ? AND kind = :kind");
+$t = $db->prepare('SELECT id FROM accounts WHERE id = $1');
+'@)
+        [IO.File]::WriteAllText((Join-Path $proj 'migrations/001_init.sql'), "CREATE TABLE IF NOT EXISTS accounts (id int);`nCREATE OR REPLACE FUNCTION purge_accounts() RETURNS void AS `$`$ DELETE FROM accounts `$`$ LANGUAGE sql;`n")
+        $ojPath = Join-Path $orgPb 'org/org.json'
+        $ojText = [IO.File]::ReadAllText($ojPath)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-procs-only') -contains 'FAIL' -and (& $st 'sql.php-prepared').Count -eq 0) 'by default (SQL Server) a prepared query still fails sql.php-procs-only'
+        $pg = $ojText | ConvertFrom-Json
+        $pg | Add-Member -NotePropertyName database -NotePropertyValue 'postgresql'
+        [IO.File]::WriteAllText($ojPath, ($pg | ConvertTo-Json -Depth 10))
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        Assert-True ((& $st 'sql.php-prepared') -contains 'PASS' -and (& $st 'sql.php-procs-only').Count -eq 0) 'PostgreSQL: prepared statements pass, and the stored-procedure check does not run'
+        Assert-True ((& $st 'sql.migrations') -contains 'PASS') 'PostgreSQL: IF NOT EXISTS and CREATE OR REPLACE make migrations safe to run twice'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/bad.php'), @'
+<?php
+$r = $db->query("SELECT * FROM accounts WHERE name = '$name'");
+$q = $db->prepare('SELECT * FROM accounts WHERE id = ' . $id);
+$n = 'Delete failed: ' . $e->getMessage();
+'@)
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' })
+        Assert-True ($hit.status -contains 'WARN' -and $hit.status -notcontains 'FAIL' -and $hit[0].file -match 'bad\.php:2' -and $hit[0].file -match 'bad\.php:3' -and $hit[0].file -notmatch 'bad\.php:4|good\.php') 'PostgreSQL: a variable in SQL is a WARN; message text is not SQL'
+        [IO.File]::WriteAllText((Join-Path $proj 'api/worse.php'), "<?php`n`$db->exec(`"DELETE FROM accounts WHERE id = {`$_GET['id']}`");`n")
+        $j = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/check-standard.ps1') -Target $proj -Json | ConvertFrom-Json
+        $hit = @($j.checks | Where-Object { $_.id -eq 'sql.php-prepared' -and $_.status -eq 'FAIL' })
+        Assert-True ($hit.Count -eq 1 -and $hit[0].file -match 'worse\.php:2') 'PostgreSQL: a request value in SQL fails sql.php-prepared'
+        [IO.File]::WriteAllText($ojPath, $ojText)
+        Remove-Item -LiteralPath (Join-Path $proj 'api'), (Join-Path $proj 'migrations') -Recurse -Force
+
+        # update-from-base: a base change arrives on a branch; a base file edited here conflicts and changes nothing.
+        [IO.File]::WriteAllText((Join-Path $baseRepo 'NEW-IN-BASE.md'), 'new')
+        git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m 'base change'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/update-from-base.ps1') -Branch upd1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and (git -C $orgPb rev-parse --abbrev-ref HEAD) -eq 'upd1' -and (Test-Path (Join-Path $orgPb 'NEW-IN-BASE.md'))) "a base change is merged on a new branch (exit $LASTEXITCODE)"
+        git -C $orgPb switch -q main
+        [IO.File]::WriteAllText((Join-Path $orgPb 'AGENTS.md'), 'edited in the organization playbook')
+        git -C $orgPb add -A; git -C $orgPb @gitId commit -q -m 'edit a base file'
+        [IO.File]::WriteAllText((Join-Path $baseRepo 'AGENTS.md'), 'edited in the base')
+        git -C $baseRepo add -A; git -C $baseRepo @gitId commit -q -m 'base edits the same file'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/update-from-base.ps1') -Branch upd2 | Out-String
+        Assert-True ($LASTEXITCODE -eq 1 -and $out -match 'conflicts in: AGENTS\.md' -and (git -C $orgPb rev-parse --abbrev-ref HEAD) -eq 'main' -and -not (git -C $orgPb status --porcelain)) 'a conflict is reported and changes nothing'
+        # install.ps1: each organization playbook adds its own block to the global CLAUDE.md, and keeps the others.
+        $cd = Join-Path $tb 'claude-home'
+        [void][IO.Directory]::CreateDirectory((Join-Path $orgPb 'org/home'))
+        [IO.File]::WriteAllText((Join-Path $orgPb 'org/home/CLAUDE.md'), '- Acme apps: follow the Acme standard.')
+        [void][IO.Directory]::CreateDirectory($cd)
+        [IO.File]::WriteAllText((Join-Path $cd 'CLAUDE.md'), "old`n`n<!-- org:zeta start -->`n- Zeta apps.`n<!-- org:zeta end -->`n")
+        $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
+        $g = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
+        Assert-True ($g -match '<!-- org:acme start -->\s*- Acme apps' -and $g -match '<!-- org:zeta start -->' -and $g -notmatch '^old') "install.ps1 adds the organization's block and keeps another organization's"
+        $null = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
+        $g2 = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
+        Assert-True ($g2 -match '<!-- org:acme start -->' -and $g2 -match '<!-- org:zeta start -->') 'installing the base keeps every organization block'
+        $out = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1 | Out-String
+        Assert-True ($out -match 'same\s+CLAUDE\.md') 'installing again changes nothing'
+    } finally {
+        $env:PLAYBOOK_IGNORE_ORG = '1'
+    }
+    }
+
+    Write-Output 'text files'
+    # A control character in a script is almost always an editing accident (a lost backslash) and changes what runs.
+    $bad = @()
+    foreach ($rel in (& git -C (Split-Path -Parent $Scripts) ls-files --cached --others --exclude-standard)) {
+        if ($rel -notmatch '\.(ps1|sh|js|mjs|md|json|ya?ml)$' -or $rel -match '(^|/)node_modules/') { continue }
+        $f = Join-Path (Split-Path -Parent $Scripts) $rel
+        if ((Test-Path -LiteralPath $f -PathType Leaf) -and [IO.File]::ReadAllText($f) -match '[\x00-\x08\x0B\x0E-\x1F]') { $bad += $rel }
+    }
+    Assert-True ($bad.Count -eq 0) "no control characters in scripts or docs$(if ($bad.Count) { ': ' + ($bad -join ', ') })"
+
+    # An organization playbook's own tests.
+    $orgTests = Join-Path (Split-Path -Parent $Scripts) 'org/tests/run-tests.ps1'
+    if (Test-Path -LiteralPath $orgTests) {
+        Write-Output 'org/tests/run-tests.ps1'
+        $env:PLAYBOOK_IGNORE_ORG = '0'
+        & pwsh -NoProfile -File $orgTests
+        Assert-True ($LASTEXITCODE -eq 0) "the organization's own tests pass (exit $LASTEXITCODE)"
+        $env:PLAYBOOK_IGNORE_ORG = '1'
+    }
+
     if ($Templates) {
         $github = Join-Path $HOME 'github'
         foreach ($t in (Join-Path $github 'orga-desktop-template'), (Join-Path $github 'orga-web-desktop-template')) {
@@ -382,6 +680,7 @@ try {
         }
     }
 } finally {
+    $env:PLAYBOOK_IGNORE_ORG = $IgnoreOrgBefore
     foreach ($t in $script:Temps) { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

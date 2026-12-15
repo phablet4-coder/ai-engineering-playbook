@@ -1,6 +1,7 @@
 # Org A and Org B development stack standard
 
-Moved. On 2026-11-22 this file was split into a decision tree: start at [`README.md`](README.md) in this folder.
+Moved. On 2026-11-22, the content of this file moved into a decision tree. Start at [`README.md`](README.md) in this
+folder.
 
 | Topic | File |
 |---|---|

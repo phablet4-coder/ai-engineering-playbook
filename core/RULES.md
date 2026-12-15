@@ -65,9 +65,15 @@ Keep this file short. Detail lives in the linked files.
     cannot run, stop and say so. Never open the pull request or start the
     build with a part skipped.
 
+## Writing
+22. Every document that people read (help files, user guides, README files,
+    release notes, screen text and error messages) follows ASD-STE100
+    Simplified Technical English: `core/writing.md`.
+
 ## More
 - Engineering conventions, versioning, data, databases, hosts: `core/engineering.md`
 - Web servers, secrets placement and sign-in: `core/web-security.md`
+- Writing for people (ASD-STE100): `core/writing.md`
 - Screens and appearance: `core/ui.md`
 - AI features inside an app: `core/ai-features.md`
 - Who does what: `decisions/tool-roles.md`

@@ -22,6 +22,7 @@ Project owned by an organization with a standard: `.ai/standards/README.md` (and
 - No new dependencies unless the task lists them.
 - No secrets, keys or real customer data in code, tests or prompts.
 - Small functions, plain names. Comment only where the why is not obvious.
+- Help text, screen text, error messages and docs for people: follow `.ai/core/writing.md` (ASD-STE100).
 
 ## Git
 - Work on branch `local/<task-id>`. Never commit to main.

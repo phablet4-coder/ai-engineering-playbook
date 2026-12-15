@@ -72,6 +72,7 @@ $Map = @{
     'colours.primary'       = @(6, 'standards/ui-appearance.md, "Approved primary colours"', 'Offer only the approved primary colours')
     'fonts.students'        = @(2, 'standards/org-a.md, "Org A-only rules"', 'Serve fonts from the app or our own server')
     'sql.php-procs-only'    = @(5, 'standards/server-baseline.md, "SQL Server"', 'Move each raw query into a stored procedure and call it with EXEC')
+    'sql.php-prepared'      = @(1, 'stacks/php-api.md, "Database"', 'Use a prepared statement with ? or :name parameters for each query that is built from a variable')
     'sql.migrations'        = @(5, 'standards/server-baseline.md, "SQL Server"', 'Make migrations safe to run twice: IF OBJECT_ID ... IS NULL for tables, CREATE OR ALTER for procedures')
     'sql.tests'             = @(5, 'standards/server-baseline.md, "SQL Server"', 'Add a SQL test file that runs in a transaction and always rolls back')
     'sql.purge'             = @(2, 'standards/server-baseline.md, "SQL Server"', 'Add a purge procedure for each data type and a schedule (systemd timer or cron) that runs it')
@@ -101,6 +102,15 @@ $AreaMap = @{
     'exceptions' = @(7, 'standards/README.md, "Exceptions"')
 }
 $FallbackAction = 'Read the message and the rule; fix it, or write an exception'
+
+# An organization playbook adds (or replaces) entries in org/retrofit.json:
+#   { "checks": { "<id>": [priority, "rule", "action"] }, "areas": { "<area>": [priority, "rule"] } }
+$orgRetrofit = Join-Path (Split-Path -Parent $PSScriptRoot) 'org/retrofit.json'
+if ($env:PLAYBOOK_IGNORE_ORG -ne '1' -and (Test-Path -LiteralPath $orgRetrofit)) {
+    $extra = [IO.File]::ReadAllText($orgRetrofit) | ConvertFrom-Json
+    if ($extra.checks) { foreach ($pr in $extra.checks.PSObject.Properties) { $Map[$pr.Name] = @($pr.Value) } }
+    if ($extra.areas) { foreach ($pr in $extra.areas.PSObject.Properties) { $AreaMap[$pr.Name] = @($pr.Value) } }
+}
 
 function Get-CheckInfo([string]$Id) {
     if ($Map.ContainsKey($Id)) { return [pscustomobject]@{ Priority = [int]$Map[$Id][0]; Rule = $Map[$Id][1]; Action = $Map[$Id][2] } }

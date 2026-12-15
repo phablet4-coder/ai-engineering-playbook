@@ -9,6 +9,7 @@ Decisions: `docs/decisions.md`. History: `docs/history.md`.
 - Stack file: `.ai/stacks/<stack>.md`. Spec: `docs/SPEC.md`.
 - Tests: `<exact command>`. Baseline: <N passed on YYYY-MM-DD>.
 - Security scan: `pwsh .ai/tools/security-scan.ps1` (`.ai/checklists/security.md`). Last result: <pass on YYYY-MM-DD>.
+- Security probe (apps with pages or an API): `pwsh .ai/tools/security-probe.ps1 -Target <http://service:port> -Network <compose network> -Paths <pages that take input>`. Last result: <pass on YYYY-MM-DD>.
 - Deploy: `<pointer to docs/deployment.md>`.
 
 ## Rules that are easy to break here

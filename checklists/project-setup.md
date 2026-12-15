@@ -1,65 +1,73 @@
 # Project setup (for Claude Code)
 
-Follow this when the user asks to start a new project or to set up an existing one for the pipeline. It must work in a fresh session with no memory of earlier ones. Everything you need is in this playbook at `~/github/ai-playbook` (`~` is the home folder on every OS). Run the playbook scripts with PowerShell 7 (`pwsh`) on Windows, macOS and Linux. Read `decisions/tool-roles.md` first.
+Use this procedure when the user asks you to start a new project. Also use it when the user asks you to prepare an existing project for the pipeline. It must work in a new session that has no memory of earlier sessions. All the information that you need is in this playbook at `~/github/ai-playbook` (`~` is the home folder on every OS). Run the playbook scripts with PowerShell 7 (`pwsh`) on Windows, macOS and Linux. Read `decisions/tool-roles.md` first.
 
 ## Ask first (one message, then proceed)
-1. What the project does, in a sentence or two, and who owns it: Personal, or an organization with a standard in `standards/` (the examples are Org A and Org B). For an organization, `standards/README.md` sets the stack: skip question 2, answer its decision tree into `.ai/decisions/project-profile.md` (template `templates/project-profile.md`), follow the standard where it differs from the steps below, and finish its "Starting a new project" list.
+1. Ask what the project does, in one or two sentences. Ask who owns it: Personal, or an organization with a standard in `standards/` (the examples are Org A and Org B). For an organization, `standards/README.md` sets the stack. Do not ask question 2. Write the answers to its decision tree into `.ai/decisions/project-profile.md` (template `templates/project-profile.md`). Where the standard is different from the steps below, follow the standard. Complete its "Starting a new project" list.
 2. Stack: `php-api`, `python-api`, `react-ts-client`, `tauri`, or a mix. For PHP: which framework, or plain PHP.
-3. Fail-up to a cloud model when the local model is stuck: `claude`, `agy` or off.
-4. MCP servers (`decisions/mcp-servers.md`): none, `infrastructure` (Microsoft Learn, AWS Knowledge, Azure pricing, and the Docker MCP Toolkit check), or a pick from the list. Suggest `infrastructure` for cloud, Azure, AWS, Microsoft 365 or cost-estimate work. Suggest `microsoft-learn` alone for a Windows, .NET or Intune app. Suggest none for an app with neither.
-Do not ask about anything the folder or this playbook already answers.
+3. Fail-up to a cloud model when the local model cannot continue: `claude`, `agy` or off.
+4. MCP servers (`decisions/mcp-servers.md`): none, `infrastructure` (Microsoft Learn, AWS Knowledge, Azure pricing, and the Docker MCP Toolkit check), or a selection from the list. For cloud, Azure, AWS, Microsoft 365 or cost-estimate work, recommend `infrastructure`. For a Windows, .NET or Intune app, recommend only `microsoft-learn`. For an app with none of these, recommend none.
+
+Do not ask about a subject if the folder or this playbook already gives the answer.
 
 ## Check the machine
-The machine must already be set up with `checklists/machine-setup.md` (the same steps on Windows, macOS and Linux). Check, from any folder:
-- The tools are on PATH: `~/github/ai-playbook/scripts/install.ps1` lists them and reports any that are missing. If one is, stop and finish `checklists/machine-setup.md` first.
+The machine must already be prepared with `checklists/machine-setup.md` (the same steps on Windows, macOS and Linux). Do these checks from any folder:
+- The tools are on PATH: `~/github/ai-playbook/scripts/install.ps1` shows them and tells you which tools are missing. If a tool is missing, stop. Complete `checklists/machine-setup.md` first.
 - Docker is running: `docker info`.
-- GitHub CLI is logged in: `gh auth status`.
-- LM Studio is only needed when the local model runs: `http://localhost:1234/v1/models`.
-- The host has no real Python or PHP. Everything runs in Docker.
-- If a check fails, remediate it with `checklists/live-test.md`, "Remediate a failure" (record, classify as a machine or playbook problem, fix, re-run) before going on.
+- GitHub CLI is signed in: `gh auth status`.
+- LM Studio is necessary only when the local model runs: `http://localhost:1234/v1/models`.
+- The host has no real Python or PHP. All the software runs in Docker.
+- If a check fails, repair it with `checklists/live-test.md`, "Remediate a failure", before you continue. That procedure is: record, classify as a machine or playbook problem, repair, run again.
 
 ## New project (empty folder)
-1. `git init -b main`. Add a `.gitignore` for the stack (always `.env`, `.env.*`, `!.env.example`, `.aider*`, `!.aider.conf.yml`).
-2. Run `~/github/ai-playbook/scripts/sync-playbook.ps1 -Target <project folder>` in `pwsh`. It creates `.ai/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `.aider.conf.yml`.
-3. Build the skeleton, following `stacks/docker.md` and the stack file:
+1. Run `git init -b main`. Add a `.gitignore` for the stack (always `.env`, `.env.*`, `!.env.example`, `.aider*`, `!.aider.conf.yml`).
+2. Run `~/github/ai-playbook/scripts/sync-playbook.ps1 -Target <project folder>` in `pwsh`. It makes `.ai/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `.aider.conf.yml`.
+3. Make the skeleton. Follow `stacks/docker.md` and the stack file:
    - `Dockerfile` and `compose.yaml` with pinned tags, a non-root user, ports on `127.0.0.1` and a healthcheck.
    - The test runner and one smoke test that passes.
-   - The contract: `api/openapi.yaml` for an API, even if it only has `/health`.
-   - A short `README.md`: what it is and how to run and test it.
-4. Set `test-cmd` in `.aider.conf.yml` to this project's real test command, after the wrapper script path, with no quotes. Keep it a plain command that reads the same in `cmd` (Windows) and `sh` (macOS, Linux), such as `docker compose run --rm api composer test`: no `%VAR%` or `$VAR`. Run that exact line once and confirm exit code 0.
-5. Add a "This project" section to `CLAUDE.md`: spec or contract file, the test command, the baseline result and date, and any files the local model must not be given.
-6. If fail-up is wanted, add `escalation.json`: `{ "provider": "claude", "after_failures": 2 }`.
-   If MCP servers were chosen, run `~/github/ai-playbook/scripts/add-mcp.ps1 -Target <project folder>` with `-Bundle infrastructure`, `-Servers <names>`, or both. It writes `.mcp.json`. Name the servers in CLAUDE.md, "This project", and tell the user to approve them the first time `claude` starts in the folder.
-   Security (`checklists/security.md`): copy `.ai/templates/github/security-scan.yml` to `.github/workflows/security-scan.yml`, run `pwsh .ai/tools/security-scan.ps1` until it passes, and add the command and result to CLAUDE.md, "This project".
-7. Commit on `main`. This is the only commit that goes straight to `main`.
-8. Ask before creating the GitHub repo. Then: `gh repo create <name> --private --source . --push`.
+   - The contract: `api/openapi.yaml` for an API, also if it has only `/health`.
+   - A short `README.md`: what the project is, and how to run and test it.
+4. Set `test-cmd` in `.aider.conf.yml` to the real test command of this project. Put it after the wrapper script path, with no quotes. Keep it a plain command that is the same in `cmd` (Windows) and `sh` (macOS, Linux), for example `docker compose run --rm api composer test`. Do not use `%VAR%` or `$VAR`. Run that exact line one time. Make sure that the exit code is 0.
+5. Add a "This project" section to `CLAUDE.md`. Put in it the spec or contract file, the test command, the baseline result and date, and the files that you must not give to the local model.
+6. If the user wants fail-up, add `escalation.json`: `{ "provider": "claude", "after_failures": 2 }`.
+   If the user selected MCP servers, run `~/github/ai-playbook/scripts/add-mcp.ps1 -Target <project folder>` with `-Bundle infrastructure`, `-Servers <names>`, or both. It writes `.mcp.json`. Write the names of the servers in CLAUDE.md, "This project". Tell the user to approve them the first time that `claude` starts in the folder.
+   Security (`checklists/security.md`): copy `.ai/templates/github/security-scan.yml` to `.github/workflows/security-scan.yml`. Run `pwsh .ai/tools/security-scan.ps1` until it passes. Add the command and the result to CLAUDE.md, "This project".
+7. Commit on `main`. This is the only commit that goes directly to `main`.
+8. Before you make the GitHub repo, ask the user. Then run `gh repo create <name> --private --source . --push`.
 9. Write task 001 from `templates/TASK.md`, with its tests, on branch `local/001`.
 
 ## Existing project
-1. Read before changing anything: README, spec, build files, how tests run, any existing `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
-2. Get a green baseline in Docker and record the command and result. If the project cannot run its tests without secrets or a `.env`, add a test-only runner (own compose file and project name, source mounted read-only, no network, no data volumes).
-3. On a branch `setup/ai-pipeline`: run the sync, then steps 4 to 6 above, including the security scan. Fix nothing in the app on this branch: a finding that fails becomes a task (or, if it is a false alarm, a `.security-accepted.json` entry the user approves). The sync does not overwrite existing root files, so merge the pointers into them by hand.
+1. Before you change anything, read these: README, spec, build files, how tests run, and each existing `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
+2. Get a green baseline in Docker. Record the command and the result. If the project cannot run its tests without secrets or a `.env`, add a test-only runner. That runner has its own compose file and project name, the source mounted read-only, no network and no data volumes.
+3. On a branch `setup/ai-pipeline`, run the sync. Then do steps 4 to 6 above, with the security scan. Do not repair anything in the app on this branch. A finding that fails becomes a task. If it is a false alarm, it becomes a `.security-accepted.json` entry that the user approves. The sync does not overwrite existing root files. Thus, merge the pointers into them manually.
 4. Do not change application code in the setup branch.
-5. Ask before pushing. Then push and open a pull request with `--body-file`.
-6. If the project has little test coverage, the first tasks are tests, written by Claude Code, not the local model.
-7. An existing Org A or Org B app: after setup, move it onto the standard with `checklists/retrofit.md`.
+5. Before you push, ask the user. Then push and open a pull request with `--body-file`.
+6. If the project has little test coverage, the first tasks are tests. Claude Code writes them, not the local model.
+7. An existing Org A or Org B app: after setup, move it to the standard with `checklists/retrofit.md`.
 
 ## After setup: one task at a time
-1. Claude Code writes `.ai/tasks/<id>-<name>.md` and the tests on `local/<id>`. Steps whose order matters are numbered.
-2. Local model: `aider --read .ai/tasks/<id>-<name>.md <files the task allows>`, then "Implement the task." Claude Code can run this itself with `--message`, `--yes-always --no-pretty --no-stream`.
-3. Claude Code reviews on `refine/<id>`: runs the tests, adds a failing test for each finding, writes `.ai/HANDOFF.md`.
-4. Antigravity fixes the findings: `agy --print-timeout 240s "-p=<prompt>"` from the project folder. Do not pass `--mode accept-edits`; headless runs then deny every command.
-5. Claude Code checks the fix and the tests, runs `pwsh .ai/tools/security-scan.ps1` and its security review of the diff, then asks before pushing, opening the pull request and merging. A deep audit before a release: `checklists/security.md`, part 3.
+1. Claude Code writes `.ai/tasks/<id>-<name>.md` and the tests on `local/<id>`. Steps whose order is important have numbers.
+2. Local model: run `aider --read .ai/tasks/<id>-<name>.md <files the task allows>`, then "Implement the task." Claude Code can run this itself with `--message`, `--yes-always --no-pretty --no-stream`.
+3. Claude Code does the review on `refine/<id>`. It runs the tests, adds a failing test for each finding and writes `.ai/HANDOFF.md`.
+4. Antigravity repairs the findings: run `agy --print-timeout 240s "-p=<prompt>"` from the project folder. Do not give `--mode accept-edits`. If you do, headless runs refuse all commands.
+5. Claude Code does these checks:
+   - It checks the fix and the tests.
+   - It runs `pwsh .ai/tools/security-scan.ps1`.
+   - If the change touches pages, routes, sign-in or database code, it runs the probe against the local container of the app (`pwsh .ai/tools/security-probe.ps1`).
+   - It does its security review of the diff.
+   - Then it asks the user before it pushes, opens the pull request and merges.
+
+   For a deep audit before a release, refer to `checklists/security.md`, part 4.
 
 ## What the local model is for
-- Good: one small, well-specified change in one or two short files, with tests written first.
-- Not for: work across many files, design decisions, money math, auth, crypto, privacy boundaries, or files over about 250 lines (Aider rewrites the whole file on each edit).
-- Its handoff is not trusted. Check every claim against real test output.
+- Good: one small change with a clear specification, in one or two short files, with tests written first.
+- Not for: work across many files, design decisions, money calculations, auth, crypto, privacy boundaries, or files of more than approximately 250 lines (Aider writes the full file again for each edit).
+- Do not trust its handoff. Compare each claim with real test output.
 
 ## Platform pitfalls
-The full list is in `checklists/machine-setup.md`, "Platform notes that have already cost time". The ones that bite during setup:
-- Use `pwsh`, never Windows PowerShell 5.1 (BOMs, dropped empty arguments, mangled quotes).
-- Pass long text to `gh` and `git` through files (`--body-file`, `-F`), not inline.
-- Tools are found on PATH, the same on every OS. If one is missing, fix PATH (`checklists/machine-setup.md`) instead of hard-coding where it is installed.
+The full list is in `checklists/machine-setup.md`, "Platform notes that have already cost time". These items cause problems during setup:
+- Use `pwsh`, never Windows PowerShell 5.1 (BOMs, empty arguments removed, quotes damaged).
+- Send long text to `gh` and `git` through files (`--body-file`, `-F`), not inline.
+- The system finds tools on PATH, the same on every OS. If a tool is missing, repair PATH (`checklists/machine-setup.md`). Do not hard-code the install location.
 - Load the local model with a set context length: `lms load qwen/qwen2.5-coder-14b --context-length 16384 -y`.
-- `aider --test` run non-interactively only runs the tests; it does not ask the model to fix anything.
+- When `aider --test` runs non-interactively, it only runs the tests. It does not tell the model to repair anything.
