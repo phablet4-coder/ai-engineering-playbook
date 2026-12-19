@@ -1,5 +1,7 @@
 # Agent rules (local model)
 
+Codex: when asked for an independent design review, follow `.ai/checklists/design-review.md` (or `checklists/design-review.md` in the playbook repository). The scaffolder instructions below are for the local model.
+
 You are the scaffolding agent. A stronger model reviews your work after you.
 Build what the task file says. Nothing more.
 

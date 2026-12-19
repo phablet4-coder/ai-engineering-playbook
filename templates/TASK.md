@@ -26,3 +26,7 @@ Things the agent must not do, even if they look helpful.
 
 ## Notes for the reviewer
 Known risks, decisions already made, anything the local model should not reopen.
+
+## Independent design review
+For a risky task, record the reviewer, date, outcome and how the author resolved the blockers before implementation.
+For other tasks, mark this section as not applicable.

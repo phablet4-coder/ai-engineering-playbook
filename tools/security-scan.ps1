@@ -5,7 +5,7 @@
 #   secrets  gitleaks     the whole git history. Any finding fails.
 #   deps     osv-scanner  every lockfile (composer.lock, package-lock.json, requirements.txt, poetry.lock, Cargo.lock
 #                         and more). Fails on a score of 7.0 or more (high, critical) in a package that is not dev-only.
-#   code     semgrep      the p/default rules. Fails on ERROR. WARNING and INFO are reported.
+#   code     semgrep      the p/default rules. Fails on ERROR or an incomplete scan. WARNING and INFO are reported.
 #   sql      this script  database code: SQL run from a string built with values (EXEC(), sp_executesql, EXECUTE ... ||),
 #                         xp_cmdshell, and logins given more than they need, in .sql files; queries built by joining
 #                         strings in PHP and Python. Needs no Docker. Fails on each; items to check by hand are reported.
@@ -241,8 +241,15 @@ if ($Only -contains 'code') {
             $line = "    {0}  {1}  {2}:{3}" -f $f.extra.severity, $short, $f.path, $f.start.line
             if ($f.extra.severity -eq 'ERROR') { $fail += $line } else { $report += $line }
         }
-        $status = if ($fail.Count) { 'FAIL' } else { 'ok' }
-        $note = if (@($j.errors).Count) { ", $(@($j.errors).Count) file(s) semgrep could not parse" } else { '' }
+        $errors = @($j.errors | Where-Object { $null -ne $_ })
+        if ($errors.Count -gt 0) {
+            $status = 'ERROR'
+            $note = ", $($errors.Count) scanner error(s); scan incomplete (see $($r.Log) and semgrep.json)"
+            $Broken = $true
+        } else {
+            $status = if ($fail.Count) { 'FAIL' } else { 'ok' }
+            $note = ''
+        }
         $Rows.Add(@('code', $status, "$($fail.Count) ERROR, $($report.Count) WARNING or INFO (reported), $acc accepted$note"))
         foreach ($l in $fail) { $Rows.Add(@('', '', $l)) }
         if ($report.Count) { $Rows.Add(@('', '', '  reported, not failing:')); foreach ($l in $report) { $Rows.Add(@('', '', $l)) } }

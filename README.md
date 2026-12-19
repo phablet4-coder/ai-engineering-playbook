@@ -6,6 +6,7 @@ the next tool through Git branches and `.ai/HANDOFF.md`. The roles are:
 - A local model (LM Studio, 16B or smaller, controlled by Aider) makes the scaffold.
 - Antigravity refines.
 - Claude Code writes the tasks and tests, and reviews the work.
+- Codex reviews risky designs and acceptance tests before implementation.
 
 The model that wrote a change never approves it. Docker runs all the software, and GitHub is the hub. Each pull
 request and each version build must first pass a security check. Refer to `decisions/tool-roles.md` to see which tool
@@ -19,7 +20,7 @@ MIT licensed: refer to `LICENSE`.
   "PowerShell 7" app, never Windows PowerShell 5.1.
 - **Docker**, **Git** and the **GitHub CLI** (`gh`). The security tools run in Docker. Their images use approximately
   4.5 GB of disk. Each image downloads the first time that its tool runs.
-- The AI tools that you use: Claude Code, and optionally Antigravity, Aider with LM Studio. You do not need all of them.
+- The AI tools that you use: Claude Code, and optionally Codex, Antigravity, and Aider with LM Studio. You do not need all of them.
   Refer to "Running with fewer tools" in `decisions/tool-roles.md`.
 
 The full list, with install commands for each OS, is in `checklists/machine-setup.md`.
@@ -98,10 +99,15 @@ Then, in a project:
    `pwsh ~/github/ai-playbook/scripts/sync-playbook.ps1 -Target <project path>`. This script copies the playbook into
    `.ai/`. If the short `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `.aider.conf.yml` files are missing, it makes them.
 2. Claude Code writes `.ai/tasks/001-name.md` from `templates/TASK.md`, with its tests.
-3. The local model builds it from the project folder: `aider --read .ai/tasks/001-name.md <files the task may touch>`.
+3. For a risky task, Codex reviews the design and acceptance tests. Claude Code records the outcome and resolves blockers before implementation. See the [design review checklist](checklists/design-review.md).
+4. The local model builds it from the project folder: `aider --read .ai/tasks/001-name.md <files the task may touch>`.
    It works on `local/001` and completes `.ai/HANDOFF.md`.
-4. Antigravity refines on `refine/001` and updates the handoff.
-5. Claude Code runs the code review, the security scan and the security review. You merge.
+5. Antigravity refines on `refine/001` and updates the handoff.
+6. Claude Code completes the [security checklist](checklists/security.md) on the refined commit before opening a pull request with your approval. You merge after CI passes.
+
+For an existing project, sync first to get the checklist. Add this line to its root `AGENTS.md`:
+
+> Codex: you review designs before implementation. Follow .ai/checklists/design-review.md.
 
 Organization standards (optional): `standards/` has two example organizations, a decision tree, and the checkers
 `scripts/check-standard.ps1` and `scripts/check-host.sh`. A project owned by "Personal" runs only the general checks.

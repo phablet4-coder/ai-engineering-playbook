@@ -24,6 +24,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The reports stay on the runner and are not uploaded: they describe real weaknesses.
+      - name: Test review workflow
+        shell: pwsh
+        run: ./scripts/tests/review-workflow.ps1
       - name: Scan
         shell: pwsh
         run: ./tools/security-scan.ps1 -OutDir "$env:RUNNER_TEMP/security-scan"

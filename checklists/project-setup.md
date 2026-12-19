@@ -29,7 +29,7 @@ The machine must already be prepared with `checklists/machine-setup.md` (the sam
    - A short `README.md`: what the project is, and how to run and test it.
 4. Set `test-cmd` in `.aider.conf.yml` to the real test command of this project. Put it after the wrapper script path, with no quotes. Keep it a plain command that is the same in `cmd` (Windows) and `sh` (macOS, Linux), for example `docker compose run --rm api composer test`. Do not use `%VAR%` or `$VAR`. Run that exact line one time. Make sure that the exit code is 0.
 5. Add a "This project" section to `CLAUDE.md`. Put in it the spec or contract file, the test command, the baseline result and date, and the files that you must not give to the local model.
-6. If the user wants fail-up, add `escalation.json`: `{ "provider": "claude", "after_failures": 2 }`.
+6. If the user wants a reminder after repeated failures, add `escalation.json` with `{ "provider": "claude", "after_failures": 2 }`. The owner reviews the request before sharing it.
    If the user selected MCP servers, run `~/github/ai-playbook/scripts/add-mcp.ps1 -Target <project folder>` with `-Bundle infrastructure`, `-Servers <names>`, or both. It writes `.mcp.json`. Write the names of the servers in CLAUDE.md, "This project". Tell the user to approve them the first time that `claude` starts in the folder.
    Security (`checklists/security.md`): copy `.ai/templates/github/security-scan.yml` to `.github/workflows/security-scan.yml`. Run `pwsh .ai/tools/security-scan.ps1` until it passes. Add the command and the result to CLAUDE.md, "This project".
 7. Commit on `main`. This is the only commit that goes directly to `main`.
@@ -47,17 +47,10 @@ The machine must already be prepared with `checklists/machine-setup.md` (the sam
 
 ## After setup: one task at a time
 1. Claude Code writes `.ai/tasks/<id>-<name>.md` and the tests on `local/<id>`. Steps whose order is important have numbers.
-2. Local model: run `aider --read .ai/tasks/<id>-<name>.md <files the task allows>`, then "Implement the task." Claude Code can run this itself with `--message`, `--yes-always --no-pretty --no-stream`.
-3. Claude Code does the review on `refine/<id>`. It runs the tests, adds a failing test for each finding and writes `.ai/HANDOFF.md`.
-4. Antigravity repairs the findings: run `agy --print-timeout 240s "-p=<prompt>"` from the project folder. Do not give `--mode accept-edits`. If you do, headless runs refuse all commands.
-5. Claude Code does these checks:
-   - It checks the fix and the tests.
-   - It runs `pwsh .ai/tools/security-scan.ps1`.
-   - If the change touches pages, routes, sign-in or database code, it runs the probe against the local container of the app (`pwsh .ai/tools/security-probe.ps1`).
-   - It does its security review of the diff.
-   - Then it asks the user before it pushes, opens the pull request and merges.
-
-   For a deep audit before a release, refer to `checklists/security.md`, part 4.
+2. For a risky task, Codex reviews the design and acceptance tests. Resolve blockers before implementation. See the [design review checklist](design-review.md).
+3. Local model: run `aider --read .ai/tasks/<id>-<name>.md <files the task allows>`, then "Implement the task." Claude Code can run this itself with `--message`, `--yes-always --no-pretty --no-stream`. The local model completes `.ai/HANDOFF.md` and hands off its branch.
+4. Antigravity refines the change on `refine/<id>` and updates the handoff.
+5. Claude Code completes the applicable [security checks](security.md) on the refined commit and records the commit SHA with the results. It asks for approval before pushing or opening a pull request. The owner merges after CI passes.
 
 ## What the local model is for
 - Good: one small change with a clear specification, in one or two short files, with tests written first.
