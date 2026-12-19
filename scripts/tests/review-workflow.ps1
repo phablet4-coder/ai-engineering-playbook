@@ -104,3 +104,5 @@ try {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+exit 0
