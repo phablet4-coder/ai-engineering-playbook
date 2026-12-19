@@ -9,8 +9,8 @@ read:
   - .ai/AGENTS.md
 
 # Commit after each change. After every edit, run the tests through the wrapper.
-# The wrapper can ask a cloud model for a second opinion when the same tests keep
-# failing. That is off unless the project has an escalation.json. See tool-roles.md.
+# The wrapper can remind the owner to review a request after repeated failures.
+# It keeps the test output local. See tool-roles.md for escalation.json.
 # Everything after the script path is this project's test command. No quotes around it.
 auto-commits: true
 test-cmd: pwsh -NoProfile -ExecutionPolicy Bypass -File .ai/tools/test-with-escalation.ps1 docker compose run --rm api composer test

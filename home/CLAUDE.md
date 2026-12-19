@@ -5,7 +5,7 @@ before you install: drop the tools you don't use (see decisions/tool-roles.md, "
 
 # How my projects are built
 
-My projects run through one pipeline: a local model (LM Studio, driven by Aider) scaffolds, Antigravity (`agy`) refines, Claude Code writes tasks and tests and reviews, Docker runs everything, GitHub is the hub.
+Claude Code writes tasks and acceptance tests. Codex reviews risky designs before implementation. A local model (LM Studio, driven by Aider) scaffolds, then Antigravity (`agy`) refines. Claude Code reviews the diff and runs the security check before a pull request opens. See `decisions/tool-roles.md`.
 
 The rules, templates and setup steps live in the playbook clone at `~/github/ai-playbook` (GitHub: `<owner>/<repo>`). `~` is the home folder on every OS: `C:\Users\<me>` on Windows, `/Users/<me>` on macOS, `/home/<me>` on Linux. This file is installed from the playbook's `home/CLAUDE.md` by `scripts/install.ps1`; change it there, not here.
 

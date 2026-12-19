@@ -3,7 +3,8 @@
 Plain text and bullets only. No code blocks in this file.
 
 Playbook version: <from .ai/PLAYBOOK_VERSION>
-Branch: `local/<ID>`
+Branch: <current branch>
+Commit checked: <commit SHA, if checked>
 
 ## Done
 - What works, file by file.

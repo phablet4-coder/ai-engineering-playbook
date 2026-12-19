@@ -27,11 +27,12 @@ or Antigravity does the security check from the project folder. The local model 
    - If not, run a `quick` audit, at minimum on the changes since the last audit. Fix the critical and high findings
      first.
 6. **Report** the result in the pull request description (or in the release notes for a build):
+   - the commit SHA you checked
    - the scan and probe result line for each part, with the date
    - the review summary
    - the audit date and run number
 
-   Never paste the full reports. They describe real weaknesses.
+   Repeat the applicable checks if the code changes. Keep the full reports private.
 7. **If a step cannot run**, stop. Say which step cannot run, and why (for example "Docker is not running"). Do not
    open the pull request or start the build. A step that you skip is never a pass (core rule 12).
 
@@ -101,7 +102,7 @@ pwsh .ai/tools/security-scan.ps1
 |---|---|---|---|
 | `secrets` | gitleaks | Any secret anywhere in git history | |
 | `deps` | osv-scanner | A score of 7.0 or more (high, critical) in a package that ships | Lower scores, and dev-only packages |
-| `code` | semgrep, `p/default` rules | ERROR | WARNING, INFO |
+| `code` | semgrep, `p/default` rules | ERROR findings or an incomplete scan | WARNING and INFO findings in a complete scan |
 | `sql` | the script itself (no Docker) | See below | See below |
 
 Exit code 0 means that nothing fails. Exit code 1 means that findings fail. Exit code 2 means that the scan could not

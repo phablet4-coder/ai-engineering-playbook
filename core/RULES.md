@@ -1,7 +1,7 @@
 # Core rules
 
-Every agent follows these in every project: Claude Code, Antigravity, the local
-model. Owner standards and project files add to them; they don't repeat them.
+Every agent follows these in every project, including Claude Code, Codex, Antigravity, and the local
+model. Owner standards and project files add to these rules.
 Keep this file short. Detail lives in the linked files.
 
 ## Starting
@@ -10,7 +10,7 @@ Keep this file short. Detail lives in the linked files.
    owner in `.ai/decisions/project-profile.md` before any code.
 2. Plan first for anything risky: schema, sign-in, uploads, update signing,
    payments, or anything a minor sees. Get an independent design review before
-   writing files.
+   writing implementation files. See [the design review checklist](../checklists/design-review.md).
 3. A departure from these rules or an owner standard needs a written decision
    in `.ai/decisions/`, approved by the owner before code, with a review date no more
    than a year out.
