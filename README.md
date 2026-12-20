@@ -14,6 +14,14 @@ does which work.
 
 MIT licensed: refer to `LICENSE`.
 
+## Move to another laptop
+
+Read the [project handoff](decisions/local-ai-handoff.md) for what was implemented,
+completed validation, model results and remaining limits. Use the
+[LM Studio performance guide](decisions/lm-studio-performance.md) for initial settings
+on the next machine. The [8K comparison](benchmarks/windows-8k-comparison.md) records
+Qwen, Granite and Phi on the same three coding exercises.
+
 ## Choose a model for your laptop
 Follow the [local model guide](decisions/local-model-strategy.md) to inspect RAM and VRAM, compare installed models,
 set the Aider model and measure accepted tasks per hour. Use the [llmfit and Aider benchmark guide](decisions/external-benchmarks.md) for hardware estimates and upstream coding exercises. The existing 14B setup remains available.
