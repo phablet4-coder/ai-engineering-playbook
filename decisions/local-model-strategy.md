@@ -111,3 +111,5 @@ independent acceptance and 0 otherwise. Use task IDs without customer data.
 
 Compare accepted tasks per hour including rejected attempts. Use this result to decide
 whether a larger model saves reviewer time. Keep the security check and independent review.
+
+Use the [llmfit and Aider integration](external-benchmarks.md) for catalogue estimates and executable coding exercises.

@@ -16,7 +16,7 @@ MIT licensed: refer to `LICENSE`.
 
 ## Choose a model for your laptop
 Follow the [local model guide](decisions/local-model-strategy.md) to inspect RAM and VRAM, compare installed models,
-set the Aider model and measure accepted tasks per hour. The existing 14B setup remains available.
+set the Aider model and measure accepted tasks per hour. Use the [llmfit and Aider benchmark guide](decisions/external-benchmarks.md) for hardware estimates and upstream coding exercises. The existing 14B setup remains available.
 
 ## Requirements
 - **PowerShell 7 (`pwsh`)** on every OS. All scripts are PowerShell 7. Thus they operate the same on Windows, macOS and
