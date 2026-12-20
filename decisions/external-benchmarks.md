@@ -65,6 +65,9 @@ Do not expose the model endpoint to an untrusted network.
 ~~~
 
 The default is three exercises, one worker, two attempts and whole-file edits.
+The image build normalizes the upstream benchmark shell scripts to LF so that
+Windows Git checkouts work in Linux. The generated Dockerfile is temporary and
+the upstream checkout is left intact. Rebuild with -Build after updating the runner.
 Use -NumTests 225 for the full set, -EditFormat diff for diff edits and -MemoryGiB
 to set the container RAM limit. The default limit is 8 GiB. Leave enough host RAM
 for the loaded model. Avoid parallel runs on a laptop.
@@ -87,6 +90,10 @@ Record the model file digest, quantization, runtime, context, edit format, both 
 revisions and hardware with the result. Small runs choose random exercise subsets.
 Use all 225 for comparable coverage and repeat to assess variation. Do not compare
 a smoke subset directly to the published leaderboard.
+For a repeated small comparison, pass the same quoted -Keywords filter to each run.
+For example, use 'python/exercises/practice/bowling,python/exercises/practice/book-store,python/exercises/practice/connect'
+with -NumTests 3. The filter matches path substrings. Use full exercise paths to avoid
+matching unintended tests. The upstream harness shuffles the selected paths.
 
 Aider statistics use a different schema from local-v1. Keep their reports separate.
 Do not pass Aider YAML to the selector's -Report option. Use coding results to choose
