@@ -14,6 +14,10 @@ does which work.
 
 MIT licensed: refer to `LICENSE`.
 
+## Choose a model for your laptop
+Follow the [local model guide](decisions/local-model-strategy.md) to inspect RAM and VRAM, compare installed models,
+set the Aider model and measure accepted tasks per hour. The existing 14B setup remains available.
+
 ## Requirements
 - **PowerShell 7 (`pwsh`)** on every OS. All scripts are PowerShell 7. Thus they operate the same on Windows, macOS and
   Linux. On macOS: `brew install powershell`. Linux: the Microsoft install page for your distribution. Windows: the

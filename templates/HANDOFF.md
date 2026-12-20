@@ -28,3 +28,9 @@ Commit checked: <commit SHA, if checked>
 
 ## Files changed outside the task list
 - None, or list them and say why.
+
+## Optional local model results
+- Model key, hardware profile and context:
+- First attempt and final test results:
+- Work seconds, review seconds and rework seconds (reviewer completes):
+- Independent acceptance and changes outside the permitted files:
