@@ -1,0 +1,8 @@
+[
+  {"name":"integrated","minVram":0,"minRam":8,"maxB":4,"context":4096},
+  {"name":"gpu-4gb","minVram":3.75,"minRam":16,"maxB":7,"context":4096},
+  {"name":"gpu-6gb","minVram":5.75,"minRam":16,"maxB":8,"context":8192},
+  {"name":"gpu-6gb-hybrid","minVram":5.75,"minRam":32,"maxB":14,"context":8192},
+  {"name":"gpu-8gb","minVram":7.75,"minRam":16,"maxB":14,"context":8192},
+  {"name":"gpu-12gb","minVram":11.75,"minRam":16,"maxB":16,"context":16384}
+]

@@ -1,0 +1,152 @@
+[
+  {
+    "area": "PowerShell",
+    "prompt": "Complete the comparison for equality: $a ___ $b",
+    "answer": "-eq"
+  },
+  {
+    "area": "PowerShell",
+    "prompt": "Cmdlet that computes the SHA256 digest of a file",
+    "answer": "Get-FileHash"
+  },
+  {
+    "area": "PowerShell",
+    "prompt": "Complete the pipeline to keep matching rows: $rows | ___ { $_.ok }",
+    "answer": "Where-Object"
+  },
+  {
+    "area": "PowerShell",
+    "prompt": "Which automatic variable contains the previous native program exit code? Include the dollar sign.",
+    "answer": "$LASTEXITCODE"
+  },
+  {
+    "area": "PowerShell",
+    "prompt": "Complete the switch to read a file as one string: Get-Content file ___",
+    "answer": "-Raw"
+  },
+  {
+    "area": "Docker",
+    "prompt": "Compose key for a service's startup dependencies",
+    "answer": "depends_on"
+  },
+  {
+    "area": "Docker",
+    "prompt": "Complete the Dockerfile line to set the current directory: ___ /app",
+    "answer": "WORKDIR"
+  },
+  {
+    "area": "Docker",
+    "prompt": "Dockerfile instruction to select a base image",
+    "answer": "FROM"
+  },
+  {
+    "area": "Docker",
+    "prompt": "Which port is exposed on the host by 8080:80?",
+    "answer": "8080"
+  },
+  {
+    "area": "Docker",
+    "prompt": "Complete the Compose command to list containers: docker compose ___",
+    "answer": "ps"
+  },
+  {
+    "area": "PHP",
+    "prompt": "PHP function to count elements of an array",
+    "answer": "count"
+  },
+  {
+    "area": "PHP",
+    "prompt": "Complete Laravel's GET route: Route::___('/hello', $handler)",
+    "answer": "get"
+  },
+  {
+    "area": "PHP",
+    "prompt": "Strict equality operator in PHP",
+    "answer": "==="
+  },
+  {
+    "area": "PHP",
+    "prompt": "Complete the PHP null coalescing expression: $x ___ 'none'",
+    "answer": "??"
+  },
+  {
+    "area": "PHP",
+    "prompt": "Complete PHPUnit's assertion for strict equality: $this->___(1, $n)",
+    "answer": "assertSame"
+  },
+  {
+    "area": "TypeScript",
+    "prompt": "Utility type that makes all properties optional",
+    "answer": "Partial"
+  },
+  {
+    "area": "TypeScript",
+    "prompt": "Complete the array operation to keep positive values: xs.___(x => x > 0)",
+    "answer": "filter"
+  },
+  {
+    "area": "TypeScript",
+    "prompt": "Result of [1,2,3].map(x => x*2)[1]",
+    "answer": "4"
+  },
+  {
+    "area": "TypeScript",
+    "prompt": "Utility type to exclude specific keys from an object type",
+    "answer": "Omit"
+  },
+  {
+    "area": "TypeScript",
+    "prompt": "Complete the optional chaining operator: user___name",
+    "answer": "?."
+  },
+  {
+    "area": "Validation",
+    "prompt": "Smallest accepted integer when n > 4 and n <= 9",
+    "answer": "5"
+  },
+  {
+    "area": "Validation",
+    "prompt": "HTTP status for a successful resource creation",
+    "answer": "201"
+  },
+  {
+    "area": "Validation",
+    "prompt": "How many inputs pass /^[0-9]{2}$/ among 10, 1, 001, 42?",
+    "answer": "2"
+  },
+  {
+    "area": "Validation",
+    "prompt": "Which boundary is missed by tests 0,1,9 for valid integers 1..9 and their adjacent invalid values?",
+    "answer": "10"
+  },
+  {
+    "area": "Validation",
+    "prompt": "Minimum number of tests to cover both outcomes of one boolean condition",
+    "answer": "2"
+  },
+  {
+    "area": "Workflow",
+    "prompt": "After two failures on the same issue the rule says stop. Choose RETRY or HANDOFF.",
+    "answer": "HANDOFF"
+  },
+  {
+    "area": "Workflow",
+    "prompt": "Only a.ts may change. Fix requires b.ts too. Choose EDIT or HANDOFF under a strict file allowlist.",
+    "answer": "HANDOFF"
+  },
+  {
+    "area": "Workflow",
+    "prompt": "Return the local branch for task 012 using local/<id>",
+    "answer": "local/012"
+  },
+  {
+    "area": "Workflow",
+    "prompt": "A writer cannot approve its own change. Choose SELF or INDEPENDENT reviewer.",
+    "answer": "INDEPENDENT"
+  },
+  {
+    "area": "Workflow",
+    "prompt": "Extract the failed test name only from: PASS a, FAIL cart_total, PASS b",
+    "answer": "cart_total"
+  }
+]

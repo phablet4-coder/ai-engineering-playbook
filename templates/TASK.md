@@ -30,3 +30,10 @@ Known risks, decisions already made, anything the local model should not reopen.
 ## Independent design review
 For a risky task, record the reviewer, date, outcome and how the author resolved the blockers before implementation.
 For other tasks, mark this section as not applicable.
+
+## Optional local execution limits
+- Role (Code, Fixtures, Summarize or Handoff):
+- Risk (Low or Sensitive, with Sensitive excluded from local work):
+- Minimum and preferred model size in billions:
+- Context budget in tokens:
+- File limit and permitted paths as listed above. Stop after two failures on the same issue.

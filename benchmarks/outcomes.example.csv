@@ -1,0 +1,3 @@
+model,task,accepted,workSeconds,reviewSeconds,reworkSeconds
+example-3b,001,1,120,60,20
+example-3b,002,0,300,60,40

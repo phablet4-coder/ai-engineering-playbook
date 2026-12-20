@@ -140,6 +140,7 @@ problem. Decide if it is a machine problem or a playbook problem. Repair it. Do 
 gives the known failures and their repairs.
 
 ## 6. Local model (only where it runs)
+For a smaller model or a different context size, use the [hardware profiles and benchmark](../decisions/local-model-strategy.md) instead of the 14B example.
 
 Download the model in LM Studio. Then load it with a set context length. This command works from any folder:
 
