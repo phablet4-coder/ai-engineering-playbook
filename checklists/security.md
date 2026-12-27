@@ -88,6 +88,9 @@ the app while it runs. The third layer runs on every pull request. The fourth la
 | 3. Review | Claude Code's security review of the diff, and in projects where `GEMINI.md` says so, Antigravity as security auditor | Every pull request | Claude Code, Antigravity |
 | 4. Audit | Cloudflare's `security-audit` skill: a whole-repo audit where a second agent tries to disprove every finding | Before a major release, after large auth or payment changes, about every quarter for a live app | Claude Code, on request |
 
+GitHub Actions is the default. If you run CI on your own machines, run the same scan there
+([optional setups](../decisions/optional-setups.md)).
+
 The local model does no part of these layers. It never gets a security fix (`decisions/tool-roles.md`).
 
 ## 1. The scan

@@ -148,6 +148,10 @@ Download the model in LM Studio. Then load it with a set context length. This co
 lms load qwen/qwen2.5-coder-14b --context-length 16384 -y
 ```
 
+## Optional
+You do not need this section. A shared location for installers (if you use more than one device) and CI on your own
+machines are in [optional setups](../decisions/optional-setups.md).
+
 ## Keep machines in step
 
 1. Change the playbook on one machine.
