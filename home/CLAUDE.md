@@ -19,3 +19,10 @@ An organization can have its own playbook, cloned beside it as `~/github/ai-play
 - Before any pull request or version build (a release, a tag, an app store or TestFlight build, a deploy): run the full security check in `~/github/ai-playbook/checklists/security.md`, "Before every pull request or version build", in every project, with or without a `.ai/` folder. Don't open the pull request or start the build until it passes, or I have accepted each remaining finding.
 - Playbook scripts are PowerShell 7: run them with `pwsh` on every OS, never Windows PowerShell 5.1.
 - When you give me a command to run myself (aider, docker, git, anything), always say which folder to run it from: start the command block with `cd <full path>`, or say it works from any folder. Give paths as `~/github/...` with forward slashes so the same command works on Windows, macOS and Linux.
+
+<!-- Optional. Only if you develop on more than one device and your builds make installers: move the line below out of
+this comment and put your own location in it. Claude Code does not read a line that stays in a comment, so you can
+ignore this. More in decisions/optional-setups.md, which also has options for CI on your own machines.
+
+- After a build that makes an installer or program to give to other people, copy it to `<your shared location>/<repo>/<version>/`. Never write over a version. Put `SHA256SUMS.txt` with it and compare after the copy. If you cannot get to the location, tell me.
+-->

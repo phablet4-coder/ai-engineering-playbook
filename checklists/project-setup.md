@@ -19,6 +19,9 @@ The machine must already be prepared with `checklists/machine-setup.md` (the sam
 - The host has no real Python or PHP. All the software runs in Docker.
 - If a check fails, repair it with `checklists/live-test.md`, "Remediate a failure", before you continue. That procedure is: record, classify as a machine or playbook problem, repair, run again.
 
+Two subjects are optional: a shared location for installers, and CI on your own machines
+([optional setups](../decisions/optional-setups.md)). Do not ask about them and do not set them up, unless the user asks.
+
 ## New project (empty folder)
 1. Run `git init -b main`. Add a `.gitignore` for the stack (always `.env`, `.env.*`, `!.env.example`, `.aider*`, `!.aider.conf.yml`).
 2. Run `~/github/ai-playbook/scripts/sync-playbook.ps1 -Target <project folder>` in `pwsh`. It makes `.ai/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `.aider.conf.yml`.

@@ -12,7 +12,7 @@ The model that wrote a change never approves it. Docker runs all the software, a
 request and each version build must first pass a security check. Refer to `decisions/tool-roles.md` to see which tool
 does which work.
 
-MIT licensed: refer to `LICENSE`.
+Changes: [release notes](RELEASE-NOTES.md). MIT licensed: refer to `LICENSE`.
 
 ## Move to another laptop
 
@@ -117,6 +117,9 @@ Then, in a project:
 5. Antigravity refines on `refine/001` and updates the handoff.
 6. Claude Code completes the [security checklist](checklists/security.md) on the refined commit before opening a pull request with your approval. You merge after CI passes.
 
+Optional, and never necessary: a shared location for your installers if you work on more than one device, and CI on your
+own machines as an alternative to GitHub Actions. Refer to [optional setups](decisions/optional-setups.md).
+
 For an existing project, sync first to get the checklist. Add this line to its root `AGENTS.md`:
 
 > Codex: you review designs before implementation. Follow .ai/checklists/design-review.md.
@@ -140,7 +143,7 @@ Stack files load only when necessary. For a new set of rules, add a stack file. 
 ## Layout
 - `core/` rules that every agent follows in every project (`core/RULES.md`). Also the writing standard (ASD-STE100), the engineering, web security, UI and AI-feature guides, and a Claude Code settings baseline
 - `AGENTS.md` rules for the local model that always load
-- `decisions/` how to select Tauri or web, which tool has which role, and which MCP servers a project can use (`mcp-servers.md`)
+- `decisions/` how to select Tauri or web, which tool has which role, which MCP servers a project can use (`mcp-servers.md`), and optional setups (`optional-setups.md`)
 - `stacks/` one file for each stack: Docker, PHP API, Python API, React + TypeScript client, Tauri
 - `standards/` organization standards: two examples, Org A and Org B, that you replace with your own (`standards/README.md`)
 - `skills/` procedures that you can use again: code audit, doc drift, deploy status, status tracker
