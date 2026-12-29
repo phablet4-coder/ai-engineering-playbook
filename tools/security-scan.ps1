@@ -48,7 +48,7 @@ if ($Native) {
     foreach ($s in $Scanners) {
         $exe, $flag = $Binaries[$s]
         if (-not (Get-Command $exe -CommandType Application -ErrorAction SilentlyContinue)) { Write-Output "-Native: $exe is not on PATH."; exit 2 }
-        $want = ($Images[$s] -split ':v?')[-1]
+        $want = ((($Images[$s] -split '@')[0]) -split ':v?')[-1]
         $have = (& $exe $flag 2>&1 | Out-String).Trim()
         if ($have -notmatch "(?<![\d.])$([regex]::Escape($want))(?![\d.])") { Write-Output "-Native: $exe must be version $want, found: $have"; exit 2 }
     }
