@@ -1,4 +1,4 @@
-# Usage: pwsh .ai/tools/security-scan.ps1 [-Path <repo>] [-Only secrets,deps,code,sql] [-OutDir <folder>]
+# Usage: pwsh .ai/tools/security-scan.ps1 [-Path <repo>] [-Only secrets,deps,code,sql] [-OutDir <folder>] [-Native]
 #
 # Security scan of one repo, in Docker, with pinned scanner images. The same on Windows, macOS, Linux and in GitHub
 # Actions. Run it from the repo root (or give -Path). See .ai/checklists/security.md.
@@ -15,11 +15,16 @@
 # What leaves the machine: osv-scanner sends package names and versions to osv.dev; semgrep downloads its rules
 # (metrics off). No source code is sent. The full reports are written to -OutDir (default: a temp folder), never to the
 # repo, because they describe real weaknesses.
+# -Native runs the three scanners from PATH instead of in Docker, for a CI job that already runs in an image holding
+# them. Their versions must be the pinned ones below. Do not use it to work around a Docker problem.
+# The scan needs the whole history, so it stops on a shallow clone. Without -Native it also stops when Docker is on
+# another machine, because the folders mounted into the scanners would be read there, not here.
 # Exit code: 0 nothing failing, 1 findings that fail, 2 the scan could not run.
 param(
     [string]$Path = '.',
     [string[]]$Only = @('secrets', 'deps', 'code', 'sql'),
-    [string]$OutDir
+    [string]$OutDir,
+    [switch]$Native
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,13 +42,32 @@ $bad = @($Only | Where-Object { $Parts -notcontains $_ })
 if ($bad.Count) { Write-Output "Unknown scan: $($bad -join ', '). Use secrets, deps, code, sql."; exit 2 }
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) { Write-Output "No such folder: $Path"; exit 2 }
 $Repo = (Resolve-Path -LiteralPath $Path).Path
-if (@($Only | Where-Object { $Images.Contains($_) }).Count) {
+$Binaries = @{ secrets = @('gitleaks', 'version'); deps = @('osv-scanner', '--version'); code = @('semgrep', '--version') }
+$Scanners = @($Only | Where-Object { $Images.Contains($_) })
+if ($Native) {
+    foreach ($s in $Scanners) {
+        $exe, $flag = $Binaries[$s]
+        if (-not (Get-Command $exe -CommandType Application -ErrorAction SilentlyContinue)) { Write-Output "-Native: $exe is not on PATH."; exit 2 }
+        $want = ($Images[$s] -split ':v?')[-1]
+        $have = (& $exe $flag 2>&1 | Out-String).Trim()
+        if ($have -notmatch "(?<![\d.])$([regex]::Escape($want))(?![\d.])") { Write-Output "-Native: $exe must be version $want, found: $have"; exit 2 }
+    }
+} elseif ($Scanners.Count) {
     $null = & docker info --format '{{.ServerVersion}}' 2>&1
     if ($LASTEXITCODE -ne 0) { Write-Output 'Docker is not running. Start Docker Desktop and run the scan again.'; exit 2 }
+    $endpoint = if ($env:DOCKER_HOST) { $env:DOCKER_HOST } else { [string](& docker context inspect --format '{{.Endpoints.docker.Host}}' 2>$null) }
+    if ($endpoint -and $endpoint -notmatch '^(npipe|unix)://|^tcp://(localhost|127\.0\.0\.1)(:|/|$)') {
+        Write-Output "Docker is on another machine ($endpoint), so the scanners would not see this folder. Run: docker context use default (or unset DOCKER_HOST)."
+        exit 2
+    }
 }
 $top = & git -C $Repo rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $top) { Write-Output "$Repo is not inside a git repository. The scan needs git to know which files belong to the project."; exit 2 }
 $Repo = (Resolve-Path -LiteralPath $top).Path
+if ((& git -C $Repo rev-parse --is-shallow-repository 2>$null) -eq 'true') {
+    Write-Output "$Repo is a shallow clone, so the history cannot be scanned. Run: git fetch --unshallow (in CI, clone with full depth)."
+    exit 2
+}
 
 # The scanners never see the repo folder itself. A worktree's .git is a pointer to a host path the container cannot
 # follow, and build output (node_modules, .next, out) is not project code. So:
@@ -60,12 +84,23 @@ $err = Read-SecurityAccepted $Repo
 if ($err) { Write-Output $err; exit 2 }
 
 # Runs a scanner image with a source folder mounted read-only at /src. Returns stdout; stderr goes to a log in OutDir.
-function Invoke-Scanner([string]$Name, [string]$Source, [string[]]$DockerArgs) {
+# $ScanArgs is the scanner's command line with {src} where the folder to scan goes. Docker mounts it at /src.
+function Invoke-Scanner([string]$Name, [string]$Scan, [string]$Source, [string[]]$ScanArgs) {
     $log = Join-Path $OutDir "$Name.log"
-    $all = @('run', '--rm', '-v', "${Source}:/src:ro",
-        # The mounted repo belongs to another user inside the container; let git read it.
-        '-e', 'GIT_CONFIG_COUNT=1', '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=*') + $DockerArgs
-    $out = & docker @all 2> $log
+    if ($Native) {
+        $exe = $Binaries[$Scan][0]
+        $line = @($ScanArgs | ForEach-Object { $_.Replace('{src}', $Source) })
+        Push-Location -LiteralPath $Source
+        try { $out = & $exe @line 2> $log } finally { Pop-Location }
+    } else {
+        $line = @($ScanArgs | ForEach-Object { $_.Replace('{src}', '/src') })
+        # The semgrep image has no entrypoint, so its program name is given; the other two images start their scanner.
+        if ($Scan -eq 'code') { $line = @($Binaries[$Scan][0]) + $line }
+        $all = @('run', '--rm', '-v', "${Source}:/src:ro", '-w', '/src',
+            # The mounted repo belongs to another user inside the container; let git read it.
+            '-e', 'GIT_CONFIG_COUNT=1', '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=*', $Images[$Scan]) + $line
+        $out = & docker @all 2> $log
+    }
     return @{ Out = ($out -join "`n"); Code = $LASTEXITCODE; Log = $log }
 }
 
@@ -174,7 +209,7 @@ if ($Only -contains 'secrets') {
     $null = & git clone -q --bare $Repo $History 2>&1
     if ($LASTEXITCODE -ne 0) { $Rows.Add(@('secrets', 'ERROR', 'could not copy the git history for gitleaks (git clone --bare failed)')); $Broken = $true }
     else {
-    $r = Invoke-Scanner 'gitleaks' $History @($Images.secrets, 'git', '/src', '--redact', '--no-banner', '--exit-code', '0',
+    $r = Invoke-Scanner 'gitleaks' 'secrets' $History @('git', '{src}', '--redact', '--no-banner', '--exit-code', '0',
         '--report-format', 'json', '--report-path', '-', '--log-level', 'info')
     # A run that saw no commits found nothing because it looked at nothing: that is a failure, never a pass.
     $commits = 0
@@ -198,7 +233,7 @@ if ($Only -contains 'secrets') {
 
 # --- deps: osv-scanner ---------------------------------------------------------------------------------------------
 if ($Only -contains 'deps') {
-    $r = Invoke-Scanner 'osv-scanner' $Snapshot @($Images.deps, 'scan', 'source', '-r', '/src', '--format', 'json')
+    $r = Invoke-Scanner 'osv-scanner' 'deps' $Snapshot @('scan', 'source', '-r', '{src}', '--format', 'json')
     # osv-scanner exits 1 when it finds vulnerabilities and 128 when there is no lockfile; anything else is an error.
     if ($r.Code -eq 128) { $Rows.Add(@('deps', 'ok', 'no lockfile found')) }
     elseif (($r.Code -ne 0 -and $r.Code -ne 1) -or -not $r.Out.Trim().StartsWith('{')) { $Rows.Add(@('deps', 'ERROR', "osv-scanner did not run (exit $($r.Code)). See $($r.Log)")); $Broken = $true }
@@ -206,7 +241,7 @@ if ($Only -contains 'deps') {
         [IO.File]::WriteAllText((Join-Path $OutDir 'osv-scanner.json'), $r.Out)
         $fail = @(); $report = @(); $acc = 0
         foreach ($res in @(($r.Out | ConvertFrom-Json).results)) {
-            $lock = ([string]$res.source.path) -replace '^/src/', ''
+            $lock = ([string]$res.source.path).Replace('\', '/') -replace '^(/src|.*/security-scan-src-[0-9a-f]{32}/files)/', ''
             foreach ($p in @($res.packages)) {
                 $name = $p.package.name; $dev = @($p.dependency_groups) -contains 'dev'
                 foreach ($g in @($p.groups)) {
@@ -228,7 +263,7 @@ if ($Only -contains 'deps') {
 
 # --- code: semgrep -------------------------------------------------------------------------------------------------
 if ($Only -contains 'code') {
-    $r = Invoke-Scanner 'semgrep' $Snapshot @('-w', '/src', $Images.code, 'semgrep', 'scan', '--config', 'p/default', '--metrics=off',
+    $r = Invoke-Scanner 'semgrep' 'code' $Snapshot @('scan', '--config', 'p/default', '--metrics=off',
         '--json', '--quiet', '--exclude', 'vendor', '--exclude', 'node_modules', '--exclude', 'dist', '--exclude', 'build')
     if ($r.Code -ne 0 -or -not $r.Out.Trim().StartsWith('{')) { $Rows.Add(@('code', 'ERROR', "semgrep did not run (exit $($r.Code)). See $($r.Log)")); $Broken = $true }
     else {

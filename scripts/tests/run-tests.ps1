@@ -393,6 +393,22 @@ try {
     [void][IO.Directory]::CreateDirectory($plain); [void]$script:Temps.Add($plain)
     $null = & pwsh -NoProfile -File $Scan -Path $plain -Only secrets
     Assert-True ($LASTEXITCODE -eq 2) 'a folder that is not a git repository exits 2'
+
+    # A shallow clone holds only the newest commit, so a secret removed earlier would be missed.
+    git -C $d -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m second
+    $sh = Join-Path ([IO.Path]::GetTempPath()) ('sec-shallow-' + [guid]::NewGuid().ToString('N')); [void]$script:Temps.Add($sh)
+    git clone -q --depth 1 ([Uri]$d).AbsoluteUri $sh 2>$null
+    $out = & pwsh -NoProfile -File $Scan -Path $sh -Only secrets | Out-String
+    Assert-True ($LASTEXITCODE -eq 2 -and $out -match 'shallow clone') 'a shallow clone exits 2'
+
+    $env:DOCKER_HOST = 'tcp://scan-test.invalid:2375'
+    try { $out = & pwsh -NoProfile -File $Scan -Path $d -Only secrets | Out-String; $code = $LASTEXITCODE } finally { $env:DOCKER_HOST = $null }
+    Assert-True ($code -eq 2) "Docker on another machine exits 2 (exit $code)"
+
+    $oldPath = $env:PATH
+    $env:PATH = ($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'gitleaks*' -ErrorAction SilentlyContinue) }) -join [IO.Path]::PathSeparator
+    try { $out = & pwsh -NoProfile -File $Scan -Path $d -Only secrets -Native | Out-String; $code = $LASTEXITCODE } finally { $env:PATH = $oldPath }
+    Assert-True ($code -eq 2 -and $out -match 'gitleaks is not on PATH') '-Native without the scanner exits 2'
     }
 
     Write-Output 'security-scan.ps1, sql part'

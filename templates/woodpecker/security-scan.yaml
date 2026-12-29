@@ -1,0 +1,40 @@
+# Security scan for a project whose CI is Woodpecker: copy to .woodpecker/security-scan.yaml. The same scan as
+# templates/github/security-scan.yml. See checklists/security.md.
+# Needs on the CI host: the scan image localhost/ci-scan:1, built there (it holds pwsh and the pinned scanners), and a
+# Linux agent. The image tag is local on purpose: it is never pulled from a registry.
+# For the Monday run, add a cron job named "weekly" in the repository's Woodpecker settings.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: [cron, manual]
+
+labels:
+  platform: linux/amd64
+
+# Full history, so gitleaks sees every commit.
+clone:
+  - name: clone
+    image: woodpeckerci/plugin-git:2.12.1
+    settings:
+      depth: 0
+      partial: false
+      tags: true
+
+steps:
+  # The reports stay in the step's temp folder and are not uploaded: they describe real weaknesses.
+  - name: security-scan
+    image: localhost/ci-scan:1
+    commands:
+      - pwsh -NoProfile -File .ai/tools/security-scan.ps1 -Native
+
+  # A phone alert when the scan fails. Needs the secret ntfy_topic on the CI host.
+  - name: notify-failure
+    image: localhost/ci-scan:1
+    environment:
+      NTFY_TOPIC:
+        from_secret: ntfy_topic
+    commands:
+      - curl -fsS -d "Failed $CI_REPO pipeline $CI_PIPELINE_NUMBER $CI_PIPELINE_URL" "https://ntfy.sh/$NTFY_TOPIC"
+    when:
+      - status: [failure]
