@@ -22,6 +22,7 @@ function agy { $providerCalls.Add('agy') }
 function docker {
     $global:LASTEXITCODE = 0
     if ($args[0] -eq 'info') { return 'fixture' }
+    if ($args[0] -eq 'context') { return 'unix:///var/run/docker.sock' }
     if ($args[0] -ne 'run') { throw 'Unexpected Docker call in the scanner fixture.' }
     return $semgrepResponse
 }
