@@ -6,8 +6,9 @@
 # 2. Copies the files in home/ into ~/.claude/ (the global CLAUDE.md and the /new-project command). A file there that
 #    differs is backed up first, as <name>.bak-<date-time>, so nothing is lost. An organization playbook's
 #    org/home/CLAUDE.md is added to the global CLAUDE.md as its own marked block; other organizations' blocks stay.
-#    An organization playbook changes only its own block when you have made the rest of that file your own, and then
-#    leaves a command file of yours that differs alone. -ReplaceBase installs its copies over them anyway.
+#    When the rest of that file is your own (it no longer starts with the template's header comment), an organization
+#    playbook changes only its own block and leaves a command file that differs alone. -ReplaceBase installs its copies
+#    anyway.
 # 3. Lists the pipeline tools it finds on PATH and the ones that are missing. It installs nothing.
 # -RegisterMcp also installs the playbook MCP server's packages (npm ci in mcp/) and registers it with Claude Code for
 # every project (claude mcp add --scope user), unless it is already registered. Its name is the clone's folder name
@@ -66,7 +67,7 @@ Write-Output "Claude Code files ($ClaudeDir):"
 # The global CLAUDE.md is the base file plus one marked block per organization playbook installed on this machine.
 function Get-OrgBlocks([string]$Text) { return @([regex]::Matches($Text, '(?s)<!-- org:([a-z0-9]+) start -->.*?<!-- org:\1 end -->') | ForEach-Object { @{ Id = $_.Groups[1].Value; Text = $_.Value } }) }
 function Get-BaseText([string]$Text) { return ($Text -replace '(?s)<!-- org:([a-z0-9]+) start -->.*?<!-- org:\1 end -->', '').Trim() }
-# An organization playbook's base is a template. Someone's own rules (anything that is no longer that template) win.
+# An organization playbook's base is a template. A base without the template's header comment is someone's own, and stays.
 $claudeMd = Join-Path $ClaudeDir 'CLAUDE.md'
 $currentBase = if (Test-Path -LiteralPath $claudeMd -PathType Leaf) { Get-BaseText ([IO.File]::ReadAllText($claudeMd)) } else { '' }
 $keepOwn = [bool]$OrgId -and -not $ReplaceBase -and $currentBase -ne '' -and -not $currentBase.StartsWith('<!-- Your global Claude Code instructions')
