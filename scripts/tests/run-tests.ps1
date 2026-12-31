@@ -652,10 +652,18 @@ $n = 'Delete failed: ' . $e->getMessage();
         [void][IO.Directory]::CreateDirectory((Join-Path $orgPb 'org/home'))
         [IO.File]::WriteAllText((Join-Path $orgPb 'org/home/CLAUDE.md'), '- Acme apps: follow the Acme standard.')
         [void][IO.Directory]::CreateDirectory($cd)
-        [IO.File]::WriteAllText((Join-Path $cd 'CLAUDE.md'), "old`n`n<!-- org:zeta start -->`n- Zeta apps.`n<!-- org:zeta end -->`n")
+        # An organization installer never replaces a CLAUDE.md or command that someone has made their own.
+        [IO.File]::WriteAllText((Join-Path $cd 'CLAUDE.md'), "# My own rules`n- keep me`n`n<!-- org:zeta start -->`n- Zeta apps.`n<!-- org:zeta end -->`n")
+        [void][IO.Directory]::CreateDirectory((Join-Path $cd 'commands'))
+        [IO.File]::WriteAllText((Join-Path $cd 'commands/new-project.md'), 'my command')
         $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
         $g = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
-        Assert-True ($g -match '<!-- org:acme start -->\s*- Acme apps' -and $g -match '<!-- org:zeta start -->' -and $g -notmatch '^old') "install.ps1 adds the organization's block and keeps another organization's"
+        Assert-True ($g -match '^# My own rules\r?\n- keep me' -and $g -notmatch 'Your global Claude Code instructions') "install.ps1 of an organization keeps the personal part of CLAUDE.md"
+        Assert-True ($g -match '<!-- org:acme start -->\s*- Acme apps' -and $g -match '<!-- org:zeta start -->') "install.ps1 adds the organization's block and keeps another organization's"
+        Assert-True ([IO.File]::ReadAllText((Join-Path $cd 'commands/new-project.md')) -eq 'my command') 'install.ps1 of an organization keeps a personal command'
+        $null = & pwsh -NoProfile -File (Join-Path $orgPb 'scripts/install.ps1') -Force -ReplaceBase -ClaudeDir $cd 2>&1
+        $g = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
+        Assert-True ($g -notmatch 'keep me' -and $g -match '<!-- org:zeta start -->' -and [IO.File]::ReadAllText((Join-Path $cd 'commands/new-project.md')) -ne 'my command') '-ReplaceBase replaces the personal part and the commands'
         $null = & pwsh -NoProfile -File (Join-Path $baseRepo 'scripts/install.ps1') -Force -ClaudeDir $cd 2>&1
         $g2 = [IO.File]::ReadAllText((Join-Path $cd 'CLAUDE.md'))
         Assert-True ($g2 -match '<!-- org:acme start -->' -and $g2 -match '<!-- org:zeta start -->') 'installing the base keeps every organization block'

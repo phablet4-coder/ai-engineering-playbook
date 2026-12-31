@@ -1,4 +1,4 @@
-# Usage: pwsh ~/github/ai-playbook/scripts/install.ps1 [-RegisterMcp] [-SecurityAudit] [-Force]
+# Usage: pwsh ~/github/ai-playbook/scripts/install.ps1 [-RegisterMcp] [-SecurityAudit] [-Force] [-ReplaceBase]
 #
 # Sets up this machine to use the playbook, the same way on Windows, macOS and Linux (checklists/machine-setup.md):
 # 1. Checks that the playbook clone is at ~/github/ai-playbook, the one location every doc and command assumes. An
@@ -6,6 +6,9 @@
 # 2. Copies the files in home/ into ~/.claude/ (the global CLAUDE.md and the /new-project command). A file there that
 #    differs is backed up first, as <name>.bak-<date-time>, so nothing is lost. An organization playbook's
 #    org/home/CLAUDE.md is added to the global CLAUDE.md as its own marked block; other organizations' blocks stay.
+#    When the rest of that file is your own (it no longer starts with the template's header comment), an organization
+#    playbook changes only its own block and leaves a command file that differs alone. -ReplaceBase installs its copies
+#    anyway.
 # 3. Lists the pipeline tools it finds on PATH and the ones that are missing. It installs nothing.
 # -RegisterMcp also installs the playbook MCP server's packages (npm ci in mcp/) and registers it with Claude Code for
 # every project (claude mcp add --scope user), unless it is already registered. Its name is the clone's folder name
@@ -19,6 +22,7 @@ param(
     [switch]$RegisterMcp,
     [switch]$SecurityAudit,
     [switch]$Force,
+    [switch]$ReplaceBase,
     [string]$ClaudeDir = (Join-Path $HOME '.claude')
 )
 
@@ -62,8 +66,13 @@ Write-Output ''
 Write-Output "Claude Code files ($ClaudeDir):"
 # The global CLAUDE.md is the base file plus one marked block per organization playbook installed on this machine.
 function Get-OrgBlocks([string]$Text) { return @([regex]::Matches($Text, '(?s)<!-- org:([a-z0-9]+) start -->.*?<!-- org:\1 end -->') | ForEach-Object { @{ Id = $_.Groups[1].Value; Text = $_.Value } }) }
+function Get-BaseText([string]$Text) { return ($Text -replace '(?s)<!-- org:([a-z0-9]+) start -->.*?<!-- org:\1 end -->', '').Trim() }
+# An organization playbook's base is a template. A base without the template's header comment is someone's own, and stays.
+$claudeMd = Join-Path $ClaudeDir 'CLAUDE.md'
+$currentBase = if (Test-Path -LiteralPath $claudeMd -PathType Leaf) { Get-BaseText ([IO.File]::ReadAllText($claudeMd)) } else { '' }
+$keepOwn = [bool]$OrgId -and -not $ReplaceBase -and $currentBase -ne '' -and -not $currentBase.StartsWith('<!-- Your global Claude Code instructions')
 function Get-ClaudeMd([string]$BaseFile, [string]$Current) {
-    $text = [IO.File]::ReadAllText($BaseFile).TrimEnd()
+    $text = if ($keepOwn) { Get-BaseText $Current } else { [IO.File]::ReadAllText($BaseFile).TrimEnd() }
     $blocks = @(Get-OrgBlocks $Current | Where-Object { $_.Id -ne $OrgId })
     $own = Join-Path $Playbook 'org/home/CLAUDE.md'
     if ($OrgId -and (Test-Path -LiteralPath $own)) { $blocks += @{ Id = $OrgId; Text = "<!-- org:$OrgId start -->`n" + [IO.File]::ReadAllText($own).Trim() + "`n<!-- org:$OrgId end -->" } }
@@ -77,6 +86,12 @@ foreach ($file in (Get-ChildItem -LiteralPath $HomeSrc -Recurse -File -Force)) {
     $destDir = Split-Path -Parent $dest
     if (-not (Test-Path -LiteralPath $destDir -PathType Container)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
     $source = $file.FullName
+    if ($keepOwn -and $rel -ne 'CLAUDE.md' -and (Test-Path -LiteralPath $dest -PathType Leaf)) {
+        if ((Get-FileHash -LiteralPath $dest).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+            Write-Output "  kept       $rel (yours differs; -ReplaceBase overwrites it)"
+            continue
+        }
+    }
     if ($rel -eq 'CLAUDE.md') {
         $current = if (Test-Path -LiteralPath $dest -PathType Leaf) { [IO.File]::ReadAllText($dest) } else { '' }
         $source = Join-Path ([IO.Path]::GetTempPath()) ('claude-md-' + [guid]::NewGuid().ToString('N'))
